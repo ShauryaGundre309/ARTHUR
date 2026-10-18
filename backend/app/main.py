@@ -1,10 +1,12 @@
-﻿from datetime import datetime, timezone
+﻿
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.agent import run_agent
 from app.memory import (
     initialize_database,
     create_conversation,
@@ -20,7 +22,7 @@ from app.memory import (
 app = FastAPI(
     title="ARTHUR",
     description="Autonomous Reasoning and Task Handling Utility for Research",
-    version="0.4.0",
+    version="0.5.0",
 )
 
 OLLAMA_URL = "http://127.0.0.1:11434"
@@ -62,6 +64,10 @@ class ChatResponse(BaseModel):
     conversation_id: str
 
 
+class AgentRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=10000)
+
+
 class MemoryRequest(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
     category: str = Field(default="general", max_length=50)
@@ -95,12 +101,14 @@ async def ai_status():
             name == MODEL_NAME or name.startswith("llama3.2:")
             for name in models
         )
+
         return {
             "ollama": "connected",
             "model": MODEL_NAME,
             "model_installed": installed,
             "available_models": models,
         }
+
     except (httpx.HTTPError, ValueError):
         raise HTTPException(
             status_code=503,
@@ -111,8 +119,12 @@ async def ai_status():
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
     message = request.message.strip()
+
     if not message:
-        raise HTTPException(status_code=422, detail="Message cannot be empty.")
+        raise HTTPException(
+            status_code=422,
+            detail="Message cannot be empty.",
+        )
 
     conversation_id = request.conversation_id or str(uuid4())
 
@@ -120,7 +132,10 @@ async def chat(request: ChatRequest):
         if not conversation_exists(conversation_id):
             raise HTTPException(
                 status_code=404,
-                detail="Conversation not found. Start a new conversation without a conversation_id.",
+                detail=(
+                    "Conversation not found. Start a new conversation "
+                    "without a conversation_id."
+                ),
             )
     else:
         create_conversation(conversation_id, title=message[:80])
@@ -128,13 +143,16 @@ async def chat(request: ChatRequest):
     history = get_messages(conversation_id, limit=30)
     memories = list_memories(query=message, limit=8)
 
-    prompt_messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    prompt_messages = [
+        {"role": "system", "content": SYSTEM_PROMPT}
+    ]
 
     if memories:
         memory_text = "\n".join(
             f"- [{item['category']}] {item['content']}"
             for item in memories
         )
+
         prompt_messages.append({
             "role": "system",
             "content": (
@@ -147,7 +165,11 @@ async def chat(request: ChatRequest):
         {"role": item["role"], "content": item["content"]}
         for item in history
     )
-    prompt_messages.append({"role": "user", "content": message})
+
+    prompt_messages.append({
+        "role": "user",
+        "content": message,
+    })
 
     try:
         async with httpx.AsyncClient(timeout=180.0) as client:
@@ -163,6 +185,7 @@ async def chat(request: ChatRequest):
             data = response.json()
 
         answer = data.get("message", {}).get("content", "").strip()
+
         if not answer:
             raise HTTPException(
                 status_code=502,
@@ -183,11 +206,13 @@ async def chat(request: ChatRequest):
             status_code=504,
             detail="The model took too long to respond. Try again.",
         )
+
     except httpx.HTTPStatusError as exc:
         raise HTTPException(
             status_code=502,
             detail=f"Ollama returned HTTP {exc.response.status_code}.",
         )
+
     except httpx.RequestError:
         raise HTTPException(
             status_code=503,
@@ -195,9 +220,52 @@ async def chat(request: ChatRequest):
         )
 
 
+@app.post("/agent")
+def agent(request: AgentRequest):
+    message = request.message.strip()
+
+    if not message:
+        raise HTTPException(
+            status_code=422,
+            detail="Message cannot be empty.",
+        )
+
+    try:
+        result = run_agent(message)
+        return result
+
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail="The agent took too long to respond.",
+        )
+
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Ollama returned HTTP {exc.response.status_code}.",
+        )
+
+    except httpx.RequestError:
+        raise HTTPException(
+            status_code=503,
+            detail="Cannot connect to Ollama. Check that Ollama is running.",
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="The agent encountered an unexpected error.",
+        )
+
+
 @app.get("/conversations")
-async def conversations(limit: int = Query(default=50, ge=1, le=100)):
-    return {"conversations": list_conversations(limit)}
+async def conversations(
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    return {
+        "conversations": list_conversations(limit)
+    }
 
 
 @app.get("/conversations/{conversation_id}/messages")
@@ -206,7 +274,11 @@ async def conversation_history(
     limit: int = Query(default=100, ge=1, le=500),
 ):
     if not conversation_exists(conversation_id):
-        raise HTTPException(status_code=404, detail="Conversation not found.")
+        raise HTTPException(
+            status_code=404,
+            detail="Conversation not found.",
+        )
+
     return {
         "conversation_id": conversation_id,
         "messages": get_messages(conversation_id, limit),
@@ -216,10 +288,21 @@ async def conversation_history(
 @app.post("/memories")
 async def create_memory(request: MemoryRequest):
     try:
-        memory_id = save_memory(request.content, request.category)
-        return {"status": "saved", "memory_id": memory_id}
+        memory_id = save_memory(
+            request.content,
+            request.category,
+        )
+
+        return {
+            "status": "saved",
+            "memory_id": memory_id,
+        }
+
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        )
 
 
 @app.get("/memories")
@@ -227,11 +310,20 @@ async def memories(
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=100, ge=1, le=500),
 ):
-    return {"memories": list_memories(query=q, limit=limit)}
+    return {
+        "memories": list_memories(query=q, limit=limit)
+    }
 
 
 @app.delete("/memories/{memory_id}")
 async def remove_memory(memory_id: int):
     if not delete_memory(memory_id):
-        raise HTTPException(status_code=404, detail="Memory not found.")
-    return {"status": "deleted", "memory_id": memory_id}
+        raise HTTPException(
+            status_code=404,
+            detail="Memory not found.",
+        )
+
+    return {
+        "status": "deleted",
+        "memory_id": memory_id,
+    }
