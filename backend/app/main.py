@@ -1,4 +1,6 @@
 ﻿
+"""FastAPI application for A.R.T.H.U.R."""
+
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -19,10 +21,11 @@ from app.memory import (
     delete_memory,
 )
 
+
 app = FastAPI(
     title="ARTHUR",
     description="Autonomous Reasoning and Task Handling Utility for Research",
-    version="0.5.0",
+    version="0.6.0",
 )
 
 OLLAMA_URL = "http://127.0.0.1:11434"
@@ -32,8 +35,9 @@ SYSTEM_PROMPT = """
 You are ARTHUR, the user's personal AI assistant.
 Your name means Autonomous Reasoning and Task Handling Utility for Research.
 Be intelligent, composed, helpful, candid, and natural.
-Use relevant conversation history and the supplied saved memories.
-Saved memories are context, not guaranteed truth; resolve contradictions carefully.
+Use relevant conversation history and supplied saved memories.
+Saved memories are context, not guaranteed truth; resolve contradictions
+carefully.
 Do not claim to remember facts that are not present in the supplied context.
 Be honest about uncertainty and actual capabilities.
 Never claim to have performed an action unless a tool confirmed it.
@@ -65,7 +69,8 @@ class ChatResponse(BaseModel):
 
 
 class AgentRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=10000)
+    message: str = Field(min_length=1, max_length=4000)
+    conversation_id: str | None = None
 
 
 class MemoryRequest(BaseModel):
@@ -85,7 +90,10 @@ async def root():
 
 @app.get("/health")
 async def health():
-    return {"status": "healthy", "service": "arthur-backend"}
+    return {
+        "status": "healthy",
+        "service": "arthur-backend",
+    }
 
 
 @app.get("/ai-status")
@@ -96,7 +104,11 @@ async def ai_status():
             response.raise_for_status()
             data = response.json()
 
-        models = [item["name"] for item in data.get("models", [])]
+        models = [
+            item["name"]
+            for item in data.get("models", [])
+        ]
+
         installed = any(
             name == MODEL_NAME or name.startswith("llama3.2:")
             for name in models
@@ -153,23 +165,30 @@ async def chat(request: ChatRequest):
             for item in memories
         )
 
-        prompt_messages.append({
-            "role": "system",
-            "content": (
-                "Potentially relevant saved memories follow. "
-                "Use them only when relevant:\n" + memory_text
-            ),
-        })
+        prompt_messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "Potentially relevant saved memories follow. "
+                    "Use them only when relevant:\n" + memory_text
+                ),
+            }
+        )
 
     prompt_messages.extend(
-        {"role": item["role"], "content": item["content"]}
+        {
+            "role": item["role"],
+            "content": item["content"],
+        }
         for item in history
     )
 
-    prompt_messages.append({
-        "role": "user",
-        "content": message,
-    })
+    prompt_messages.append(
+        {
+            "role": "user",
+            "content": message,
+        }
+    )
 
     try:
         async with httpx.AsyncClient(timeout=180.0) as client:
@@ -230,32 +249,48 @@ def agent(request: AgentRequest):
             detail="Message cannot be empty.",
         )
 
+    conversation_id = request.conversation_id
+
+    if conversation_id:
+        if not conversation_exists(conversation_id):
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "Conversation not found. Start a new conversation "
+                    "without a conversation_id."
+                ),
+            )
+    else:
+        conversation_id = str(uuid4())
+        create_conversation(conversation_id, title=message[:80])
+
+    # Load history before recording the current request.
+    history = get_messages(conversation_id, limit=20)
+
     try:
-        result = run_agent(message)
+        result = run_agent(message, history=history)
+
+        # Save successful exchanges only.
+        if result.get("status") == "success":
+            answer = result.get("answer", "").strip()
+
+            if answer:
+                add_message(conversation_id, "user", message)
+                add_message(conversation_id, "assistant", answer)
+
+        result["conversation_id"] = conversation_id
         return result
 
-    except httpx.TimeoutException:
-        raise HTTPException(
-            status_code=504,
-            detail="The agent took too long to respond.",
-        )
-
-    except httpx.HTTPStatusError as exc:
+    except RuntimeError as exc:
         raise HTTPException(
             status_code=502,
-            detail=f"Ollama returned HTTP {exc.response.status_code}.",
+            detail=str(exc),
         )
 
-    except httpx.RequestError:
+    except ValueError as exc:
         raise HTTPException(
-            status_code=503,
-            detail="Cannot connect to Ollama. Check that Ollama is running.",
-        )
-
-    except Exception:
-        raise HTTPException(
-            status_code=500,
-            detail="The agent encountered an unexpected error.",
+            status_code=422,
+            detail=str(exc),
         )
 
 
