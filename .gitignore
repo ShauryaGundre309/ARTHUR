@@ -1,0 +1,29 @@
+﻿# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Databases and local data
+backend/data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Backups and logs
+*.bak
+*.backup
+*.log
+
+# Editors
+.vscode/
+.idea/
+
+# Build artifacts
+build/
+dist/
