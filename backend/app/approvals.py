@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -28,17 +29,21 @@ def _parse_time(value: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connection():
     connection = sqlite3.connect(DB_PATH, timeout=10, isolation_level=None)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA busy_timeout = 10000")
     connection.execute("PRAGMA foreign_keys = ON")
-    return connection
+    try:
+        yield connection
+    finally:
+        connection.close()
 
 
 def initialize_approval_tables() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with _connect() as connection:
+    with _connection() as connection:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS approval_requests (
                 id TEXT PRIMARY KEY,
@@ -194,7 +199,7 @@ def decide_approval_request(request_id: str, decision: str) -> dict[str, Any]:
     try:
         record_audit_event(
             tool_name=updated["tool_name"],
-            outcome=f"approval_{decision}d",
+            outcome=("approval_approved" if decision == "approve" else "approval_rejected"),
             duration_ms=0,
             argument_keys=list(json.loads(updated["arguments_json"])),
         )
