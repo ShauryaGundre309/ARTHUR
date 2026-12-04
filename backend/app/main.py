@@ -9,6 +9,11 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.agent import run_agent
+from app.security import (
+    TOOL_POLICIES,
+    get_tool_policy,
+    read_recent_audit_events,
+)
 from app.memory import (
     initialize_database,
     create_conversation,
@@ -20,12 +25,25 @@ from app.memory import (
     list_memories,
     delete_memory,
 )
+from app.missions import (
+    initialize_mission_tables,
+    create_mission,
+    list_missions,
+    get_mission,
+    change_mission_status,
+    change_step_status,
+)
+from app.mission_executor import (
+    MissionExecutionError,
+    plan_mission,
+    execute_mission,
+)
 
 
 app = FastAPI(
     title="ARTHUR",
     description="Autonomous Reasoning and Task Handling Utility for Research",
-    version="0.6.0",
+    version="0.8.0",
 )
 
 OLLAMA_URL = "http://127.0.0.1:11434"
@@ -34,7 +52,7 @@ MODEL_NAME = "llama3.2:latest"
 SYSTEM_PROMPT = """
 You are ARTHUR, the user's personal AI assistant.
 Your name means Autonomous Reasoning and Task Handling Utility for Research.
-Be intelligent, composed, helpful, candid, and natural.
+Be intelligent, composed, helpful, and natural.
 Use relevant conversation history and supplied saved memories.
 Saved memories are context, not guaranteed truth; resolve contradictions
 carefully.
@@ -48,6 +66,7 @@ You currently have no computer-control tools unless connected by the application
 @app.on_event("startup")
 async def startup():
     initialize_database()
+    initialize_mission_tables()
 
 
 class StatusResponse(BaseModel):
@@ -78,6 +97,31 @@ class MemoryRequest(BaseModel):
     category: str = Field(default="general", max_length=50)
 
 
+class MissionStepInput(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
+
+
+class MissionCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    goal: str = Field(min_length=1, max_length=4000)
+    steps: list[MissionStepInput] = Field(min_length=1, max_length=50)
+
+
+class MissionPlanRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+
+
+class MissionStatusRequest(BaseModel):
+    status: str
+
+
+class StepStatusRequest(BaseModel):
+    status: str
+    result: str | None = Field(default=None, max_length=5000)
+    error: str | None = Field(default=None, max_length=2000)
+
+
 @app.get("/", response_model=StatusResponse)
 async def root():
     return StatusResponse(
@@ -95,6 +139,49 @@ async def health():
         "service": "arthur-backend",
     }
 
+@app.get("/security/tools")
+async def security_tools():
+    """Return registered tools and their permission policies."""
+
+    tools = [
+        {
+            "name": tool_name,
+            **get_tool_policy(tool_name),
+        }
+        for tool_name in sorted(TOOL_POLICIES)
+    ]
+
+    return {
+        "total_tools": len(tools),
+        "tools": tools,
+    }
+
+
+@app.get("/security/audit")
+async def security_audit(
+    limit: int = Query(default=50, ge=1, le=1000),
+):
+    """Return recent tool audit events, newest first."""
+
+    try:
+        events = read_recent_audit_events(limit=limit)
+
+        return {
+            "total_events": len(events),
+            "events": events,
+        }
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        )
+
+    except OSError:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to read the audit log.",
+        )
 
 @app.get("/ai-status")
 async def ai_status():
@@ -165,30 +252,20 @@ async def chat(request: ChatRequest):
             for item in memories
         )
 
-        prompt_messages.append(
-            {
-                "role": "system",
-                "content": (
-                    "Potentially relevant saved memories follow. "
-                    "Use them only when relevant:\n" + memory_text
-                ),
-            }
-        )
+        prompt_messages.append({
+            "role": "system",
+            "content": (
+                "Potentially relevant saved memories follow. "
+                "Use them only when relevant:\n" + memory_text
+            ),
+        })
 
     prompt_messages.extend(
-        {
-            "role": item["role"],
-            "content": item["content"],
-        }
+        {"role": item["role"], "content": item["content"]}
         for item in history
     )
 
-    prompt_messages.append(
-        {
-            "role": "user",
-            "content": message,
-        }
-    )
+    prompt_messages.append({"role": "user", "content": message})
 
     try:
         async with httpx.AsyncClient(timeout=180.0) as client:
@@ -264,13 +341,11 @@ def agent(request: AgentRequest):
         conversation_id = str(uuid4())
         create_conversation(conversation_id, title=message[:80])
 
-    # Load history before recording the current request.
     history = get_messages(conversation_id, limit=20)
 
     try:
         result = run_agent(message, history=history)
 
-        # Save successful exchanges only.
         if result.get("status") == "success":
             answer = result.get("answer", "").strip()
 
@@ -282,25 +357,17 @@ def agent(request: AgentRequest):
         return result
 
     except RuntimeError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=str(exc),
-        )
+        raise HTTPException(status_code=502, detail=str(exc))
 
     except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        )
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @app.get("/conversations")
 async def conversations(
     limit: int = Query(default=50, ge=1, le=100),
 ):
-    return {
-        "conversations": list_conversations(limit)
-    }
+    return {"conversations": list_conversations(limit)}
 
 
 @app.get("/conversations/{conversation_id}/messages")
@@ -323,21 +390,11 @@ async def conversation_history(
 @app.post("/memories")
 async def create_memory(request: MemoryRequest):
     try:
-        memory_id = save_memory(
-            request.content,
-            request.category,
-        )
-
-        return {
-            "status": "saved",
-            "memory_id": memory_id,
-        }
+        memory_id = save_memory(request.content, request.category)
+        return {"status": "saved", "memory_id": memory_id}
 
     except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        )
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @app.get("/memories")
@@ -345,9 +402,7 @@ async def memories(
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=100, ge=1, le=500),
 ):
-    return {
-        "memories": list_memories(query=q, limit=limit)
-    }
+    return {"memories": list_memories(query=q, limit=limit)}
 
 
 @app.delete("/memories/{memory_id}")
@@ -358,7 +413,128 @@ async def remove_memory(memory_id: int):
             detail="Memory not found.",
         )
 
-    return {
-        "status": "deleted",
-        "memory_id": memory_id,
-    }
+    return {"status": "deleted", "memory_id": memory_id}
+
+
+@app.post("/missions", status_code=201)
+def create_mission_endpoint(request: MissionCreateRequest):
+    try:
+        mission = create_mission(
+            request.title,
+            request.goal,
+            [step.model_dump() for step in request.steps],
+        )
+        return {"mission": mission}
+
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.get("/missions")
+def list_missions_endpoint(
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    return {"missions": list_missions(limit)}
+
+
+@app.post("/missions/plan", status_code=201)
+def plan_mission_endpoint(request: MissionPlanRequest):
+    try:
+        mission = plan_mission(request.goal)
+        return {
+            "status": "planned",
+            "mission": mission,
+            "note": "The mission is saved but has not been executed.",
+        }
+
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    except MissionExecutionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/missions/{mission_id}/execute")
+def execute_mission_endpoint(mission_id: str):
+    try:
+        result = execute_mission(mission_id)
+
+        if result.get("status") == "failed":
+            return result
+
+        if result.get("status") == "completed":
+            return {
+                "status": "completed",
+                "mission": result,
+            }
+
+        return {
+            "status": result.get("status", "in_progress"),
+            "mission": result,
+        }
+
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    except MissionExecutionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/missions/{mission_id}")
+def get_mission_endpoint(mission_id: str):
+    mission = get_mission(mission_id)
+
+    if mission is None:
+        raise HTTPException(status_code=404, detail="Mission not found.")
+
+    return {"mission": mission}
+
+
+@app.patch("/missions/{mission_id}/status")
+def update_mission_status_endpoint(
+    mission_id: str,
+    request: MissionStatusRequest,
+):
+    try:
+        mission = change_mission_status(mission_id, request.status)
+
+        if mission is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Mission not found.",
+            )
+
+        return {"mission": mission}
+
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.patch("/missions/{mission_id}/steps/{step_id}")
+def update_mission_step_endpoint(
+    mission_id: str,
+    step_id: int,
+    request: StepStatusRequest,
+):
+    try:
+        mission = change_step_status(
+            mission_id,
+            step_id,
+            request.status,
+            result=request.result,
+            error=request.error,
+        )
+
+        if mission is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Mission or step not found.",
+            )
+
+        return {"mission": mission}
+
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))

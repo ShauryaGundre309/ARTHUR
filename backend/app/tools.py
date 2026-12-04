@@ -1,15 +1,22 @@
 
-"""A.R.T.H.U.R. — Controlled tool registry.
+"""A.R.T.H.U.R. - Controlled tool registry.
 
 Only explicitly registered tools can be executed through this module.
 """
 
 import ast
 import operator
+import os
+import time
 from typing import Any, Callable
 
+import httpx
+from dotenv import load_dotenv
 
-# Allowed arithmetic operations. No eval() or arbitrary Python execution.
+from app.security import check_tool_permission, record_audit_event
+
+load_dotenv()
+
 _BINARY_OPERATORS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -29,10 +36,14 @@ MAX_EXPRESSION_LENGTH = 200
 MAX_ABSOLUTE_VALUE = 10**100
 MAX_EXPONENT = 100
 
+MAX_SEARCH_QUERY_LENGTH = 400
+MAX_SEARCH_RESULTS = 5
+MAX_RESULT_TEXT_LENGTH = 1200
+TAVILY_URL = "https://api.tavily.com/search"
+
 
 def _evaluate_node(node: ast.AST) -> int | float:
     """Evaluate a strictly limited arithmetic expression."""
-
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bool) or not isinstance(
             node.value, (int, float)
@@ -76,7 +87,6 @@ def _evaluate_node(node: ast.AST) -> int | float:
 
 def calculate(expression: str) -> dict[str, Any]:
     """Safely calculate a basic arithmetic expression."""
-
     if not isinstance(expression, str) or not expression.strip():
         raise ValueError("Provide a non-empty arithmetic expression.")
 
@@ -89,50 +99,197 @@ def calculate(expression: str) -> dict[str, Any]:
     except (SyntaxError, ZeroDivisionError, OverflowError) as exc:
         raise ValueError(f"Could not calculate expression: {exc}") from exc
 
+    return {"expression": expression, "result": result}
+
+
+def web_search(query: str) -> dict[str, Any]:
+    """Search the web through Tavily and return bounded source information."""
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("Provide a non-empty web search query.")
+
+    query = query.strip()
+
+    if len(query) > MAX_SEARCH_QUERY_LENGTH:
+        raise ValueError(
+            f"Search query is too long (maximum {MAX_SEARCH_QUERY_LENGTH} characters)."
+        )
+
+    api_key = os.getenv("TAVILY_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError(
+            "Tavily is not configured. Set TAVILY_API_KEY in backend/.env "
+            "and restart the backend."
+        )
+
+    try:
+        response = httpx.post(
+            TAVILY_URL,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "query": query,
+                "search_depth": "basic",
+                "max_results": MAX_SEARCH_RESULTS,
+                "include_answer": False,
+                "include_raw_content": False,
+            },
+            timeout=15.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+
+    except httpx.TimeoutException as exc:
+        raise RuntimeError("Web search timed out. Please try again.") from exc
+
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status in (401, 403):
+            message = "Tavily rejected the API key. Check TAVILY_API_KEY."
+        elif status == 429:
+            message = "Tavily rate limit or usage limit reached."
+        else:
+            message = f"Tavily returned HTTP {status}."
+        raise RuntimeError(message) from exc
+
+    except (httpx.HTTPError, ValueError) as exc:
+        raise RuntimeError(
+            "Web search failed due to a network or response error."
+        ) from exc
+
+    raw_results = data.get("results", [])
+    if not isinstance(raw_results, list):
+        raise RuntimeError("Tavily returned an unexpected results format.")
+
+    results = []
+
+    for item in raw_results[:MAX_SEARCH_RESULTS]:
+        if not isinstance(item, dict):
+            continue
+
+        title = item.get("title")
+        url = item.get("url")
+        content = item.get("content")
+
+        if not isinstance(url, str) or not url.startswith(
+            ("https://", "http://")
+        ):
+            continue
+
+        results.append({
+            "title": str(title or "Untitled result")[:300],
+            "url": url[:2000],
+            "snippet": str(content or "")[:MAX_RESULT_TEXT_LENGTH],
+        })
+
     return {
-        "expression": expression,
-        "result": result,
+        "query": query,
+        "result_count": len(results),
+        "results": results,
+        "note": (
+            "These are search results, not independently verified facts. "
+            "Use the supplied URLs as sources; do not invent citations."
+        ),
     }
 
 
-# Tools must be registered explicitly before they can be called.
+# Only explicitly registered tools are available.
 ToolFunction = Callable[..., dict[str, Any]]
 
 TOOLS: dict[str, ToolFunction] = {
     "calculator": calculate,
+    "web_search": web_search,
 }
 
 
 def list_tools() -> list[dict[str, str]]:
     """Return descriptions of the currently available tools."""
-
     return [
         {
             "name": "calculator",
             "description": (
-                "Calculate basic arithmetic expressions using numbers, "
+                "Calculate arithmetic expressions using numbers, "
                 "+, -, *, /, //, %, **, and parentheses."
             ),
-        }
+        },
+        {
+            "name": "web_search",
+            "description": (
+                "Search the current web for facts, recent events, technical "
+                "documentation, or research. Requires one argument: query. "
+                "Returns titles, URLs, and snippets from up to five results."
+            ),
+        },
     ]
 
 
 def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Execute a registered tool with validated arguments."""
+    """Execute a registered tool through permission and audit checks.
 
-    if name not in TOOLS:
-        raise ValueError(f"Unknown or unavailable tool: {name}")
-
-    if not isinstance(arguments, dict):
-        raise ValueError("Tool arguments must be an object.")
-
-    if name == "calculator":
-        if set(arguments) != {"expression"}:
-            raise ValueError(
-                "Calculator requires exactly one argument: expression."
-            )
+    Audit events store argument names only, never their values.
+    """
+    started = time.monotonic()
+    argument_keys: list[str] = []
 
     try:
-        return TOOLS[name](**arguments)
-    except TypeError as exc:
-        raise ValueError("Invalid tool arguments.") from exc
+        if not isinstance(arguments, dict):
+            raise ValueError("Tool arguments must be an object.")
+
+        argument_keys = sorted(
+            key for key in arguments if isinstance(key, str)
+        )
+
+        # Preserve the expected error for unknown or unavailable tools.
+        if name not in TOOLS:
+            raise ValueError(f"Unknown or unavailable tool: {name}")
+
+        # Enforce policy before invoking the tool.
+        check_tool_permission(name)
+
+        if name == "calculator":
+            if set(arguments) != {"expression"}:
+                raise ValueError(
+                    "Calculator requires exactly one argument: expression."
+                )
+
+        elif name == "web_search":
+            if set(arguments) != {"query"}:
+                raise ValueError(
+                    "Web search requires exactly one argument: query."
+                )
+
+        try:
+            result = TOOLS[name](**arguments)
+        except TypeError as exc:
+            raise ValueError("Invalid tool arguments.") from exc
+
+        try:
+            record_audit_event(
+                tool_name=name,
+                outcome="success",
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
+                argument_keys=argument_keys,
+            )
+        except Exception:
+            # Do not misreport an already-executed tool due to log failure.
+            pass
+
+        return result
+
+    except Exception as exc:
+        try:
+            record_audit_event(
+                tool_name=name if isinstance(name, str) else "<invalid>",
+                outcome=(
+                    "blocked" if isinstance(exc, PermissionError) else "error"
+                ),
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
+                argument_keys=argument_keys,
+                error_type=type(exc).__name__,
+            )
+        except Exception:
+            # Logging must not mask the original exception.
+            pass
+
+        raise
