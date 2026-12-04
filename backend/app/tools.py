@@ -322,7 +322,12 @@ def execute_approved_tool(request_id: str) -> dict[str, Any]:
         raise
 
 
-def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def execute_tool(
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    execution_mode: str = "direct",
+) -> dict[str, Any]:
     """Execute an allowed tool or create a persistent approval request.
 
     Approval-required tools are never executed during request creation.
@@ -346,7 +351,9 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if permission == "deny":
             check_tool_permission(name)
         if permission == "approval_required":
-            request = create_approval_request(name, arguments)
+            request = create_approval_request(
+                name, arguments, execution_mode=execution_mode
+            )
             return {
                 "status": "approval_pending",
                 "approval_request": request,
