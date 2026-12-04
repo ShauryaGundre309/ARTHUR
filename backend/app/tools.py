@@ -13,7 +13,11 @@ from typing import Any, Callable
 import httpx
 from dotenv import load_dotenv
 
-from app.approvals import create_approval_request, consume_approved_request
+from app.approvals import (
+    create_approval_request,
+    consume_approved_request,
+    get_approval_request,
+)
 from app.security import (
     check_tool_permission,
     get_tool_policy,
@@ -268,9 +272,7 @@ def execute_approved_tool(request_id: str) -> dict[str, Any]:
     """Consume and execute the exact immutable call stored in an approved request."""
     # Check current policy before consuming the one-time approval. A policy
     # downgrade must block execution without destroying the user's approval.
-    pending_request = __import__(
-        "app.approvals", fromlist=["get_approval_request"]
-    ).get_approval_request(request_id)
+    pending_request = get_approval_request(request_id)
     if pending_request is None:
         raise LookupError("Approval request not found.")
     current_policy = get_tool_policy(pending_request["tool_name"])
