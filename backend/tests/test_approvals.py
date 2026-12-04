@@ -20,6 +20,7 @@ def test_request_persists_exact_arguments_without_executing(approval_db):
     assert saved["status"] == "pending"
     assert saved["arguments"] == {"content": "hello", "path": "notes.txt"}
     assert saved["tool_name"] == "future_writer"
+    assert saved["execution_mode"] == "direct"
 
 
 def test_approval_can_be_consumed_only_once(approval_db):
@@ -68,3 +69,42 @@ def test_listing_filters_by_status(approval_db):
     approvals.decide_approval_request(rejected["id"], "reject")
     assert [item["id"] for item in approvals.list_approval_requests("pending")] == [pending["id"]]
     assert [item["status"] for item in approvals.list_approval_requests("rejected")] == ["rejected"]
+
+
+
+def test_mission_execution_mode_is_persisted(approval_db):
+    request = approvals.create_approval_request(
+        "calculator", {"expression": "3 * 4"}, execution_mode="mission"
+    )
+    saved = approvals.get_approval_request(request["id"])
+    assert saved["execution_mode"] == "mission"
+
+
+def test_existing_approval_table_gets_direct_execution_mode_migration(tmp_path, monkeypatch):
+    import sqlite3
+
+    database_path = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(database_path)
+    connection.execute("""
+        CREATE TABLE approval_requests (
+            id TEXT PRIMARY KEY,
+            tool_name TEXT NOT NULL,
+            arguments_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            decided_at TEXT,
+            consumed_at TEXT
+        )
+    """)
+    connection.commit()
+    connection.close()
+
+    monkeypatch.setattr(approvals, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(approvals, "DB_PATH", database_path)
+    approvals.initialize_approval_tables()
+
+    connection = sqlite3.connect(database_path)
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(approval_requests)")}
+    connection.close()
+    assert "execution_mode" in columns
