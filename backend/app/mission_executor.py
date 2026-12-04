@@ -1229,6 +1229,7 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                 tool_result = execute_tool(
                     action["tool"],
                     action["arguments"],
+                    execution_mode="mission",
                 )
 
                 if (
