@@ -230,7 +230,15 @@ def decide_approval_endpoint(
 
 @app.post("/approvals/{request_id}/execute")
 def execute_approval_endpoint(request_id: str):
-    """Execute only the exact tool call previously approved by the user."""
+    """Execute approved direct requests; missions resume through their mission endpoint."""
+    approval = get_approval_request(request_id)
+    if approval is None:
+        raise HTTPException(status_code=404, detail="Approval request not found.")
+    if approval["execution_mode"] == "mission":
+        raise HTTPException(
+            status_code=409,
+            detail="This approval belongs to a mission. Resume it through the mission execution endpoint.",
+        )
     try:
         return execute_approved_tool(request_id)
     except LookupError as exc:
