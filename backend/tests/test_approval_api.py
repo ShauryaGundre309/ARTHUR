@@ -1,6 +1,16 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app import approvals, main, security, tools
+from app.auth import require_api_key
+
+
+@pytest.fixture(autouse=True)
+def authenticated_test_client(monkeypatch):
+    monkeypatch.setenv("ARTHUR_API_KEY", "test-api-key-" + "x" * 48)
+    main.app.dependency_overrides[require_api_key] = lambda: True
+    yield
+    main.app.dependency_overrides.pop(require_api_key, None)
 
 
 client = TestClient(main.app)
