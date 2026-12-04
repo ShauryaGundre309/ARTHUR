@@ -75,6 +75,6 @@ def test_mission_pauses_for_approval_then_resumes_and_verifies(
 
     saved_result = json.loads(completed["steps"][0]["result"])
     assert saved_result["tool"] == "calculator"
-    assert saved_result["result"]["tool_result"]["result"] == 42
+    assert saved_result["result"]["result"] == 42
     assert saved_result["verification"]["verdict"] == "verified"
     assert approvals.get_approval_request(request_id)["status"] == "consumed"
