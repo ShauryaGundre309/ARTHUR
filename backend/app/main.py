@@ -1,14 +1,15 @@
-﻿
+
 """FastAPI application for A.R.T.H.U.R."""
 
 from datetime import datetime, timezone
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.agent import run_agent
+from app.auth import require_api_key
 from app.approvals import (
     initialize_approval_tables,
     list_approval_requests,
@@ -51,6 +52,7 @@ app = FastAPI(
     title="ARTHUR",
     description="Autonomous Reasoning and Task Handling Utility for Research",
     version="0.8.0",
+    dependencies=[Depends(require_api_key)],
 )
 
 OLLAMA_URL = "http://127.0.0.1:11434"
