@@ -125,10 +125,44 @@ def create_approval_request(
 
 
 def get_approval_request(request_id: str) -> dict[str, Any] | None:
+    expired_tool = None
+    expired_keys: list[str] = []
+
     with _connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT * FROM approval_requests WHERE id = ?", (request_id,)
         ).fetchone()
+
+        if (
+            row is not None
+            and row["status"] == "pending"
+            and _parse_time(row["expires_at"]) <= _now()
+        ):
+            expired_tool = row["tool_name"]
+            expired_keys = list(json.loads(row["arguments_json"]))
+            connection.execute(
+                """UPDATE approval_requests SET status = 'expired'
+                   WHERE id = ? AND status = 'pending'""",
+                (request_id,),
+            )
+            row = connection.execute(
+                "SELECT * FROM approval_requests WHERE id = ?", (request_id,)
+            ).fetchone()
+
+        connection.commit()
+
+    if expired_tool is not None:
+        try:
+            record_audit_event(
+                tool_name=expired_tool,
+                outcome="approval_expired",
+                duration_ms=0,
+                argument_keys=expired_keys,
+            )
+        except OSError:
+            pass
+
     return _public_record(row) if row else None
 
 
