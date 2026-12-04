@@ -9,6 +9,13 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.agent import run_agent
+from app.approvals import (
+    initialize_approval_tables,
+    list_approval_requests,
+    get_approval_request,
+    decide_approval_request,
+)
+from app.tools import execute_approved_tool
 from app.security import (
     TOOL_POLICIES,
     get_tool_policy,
@@ -67,6 +74,7 @@ You currently have no computer-control tools unless connected by the application
 async def startup():
     initialize_database()
     initialize_mission_tables()
+    initialize_approval_tables()
 
 
 class StatusResponse(BaseModel):
@@ -95,6 +103,10 @@ class AgentRequest(BaseModel):
 class MemoryRequest(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
     category: str = Field(default="general", max_length=50)
+
+
+class ApprovalDecisionRequest(BaseModel):
+    decision: str = Field(pattern="^(approve|reject)$")
 
 
 class MissionStepInput(BaseModel):
@@ -182,6 +194,52 @@ async def security_audit(
             status_code=500,
             detail="Unable to read the audit log.",
         )
+
+@app.get("/approvals")
+def approvals_endpoint(
+    status: str | None = Query(default="pending"),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    """List approval requests. Pending requests are shown by default."""
+    try:
+        return {"requests": list_approval_requests(status=status, limit=limit)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.get("/approvals/{request_id}")
+def get_approval_endpoint(request_id: str):
+    request = get_approval_request(request_id)
+    if request is None:
+        raise HTTPException(status_code=404, detail="Approval request not found.")
+    return {"request": request}
+
+
+@app.post("/approvals/{request_id}/decision")
+def decide_approval_endpoint(
+    request_id: str,
+    request: ApprovalDecisionRequest,
+):
+    try:
+        return {"request": decide_approval_request(request_id, request.decision)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@app.post("/approvals/{request_id}/execute")
+def execute_approval_endpoint(request_id: str):
+    """Execute only the exact tool call previously approved by the user."""
+    try:
+        return execute_approved_tool(request_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
 
 @app.get("/ai-status")
 async def ai_status():
