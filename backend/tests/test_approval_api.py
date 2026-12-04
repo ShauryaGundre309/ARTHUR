@@ -93,3 +93,20 @@ def test_approval_api_returns_expected_errors(monkeypatch, tmp_path):
 
     invalid_filter = client.get("/approvals?status=unknown")
     assert invalid_filter.status_code == 422
+
+
+
+def test_mission_approval_cannot_be_executed_through_direct_api(monkeypatch, tmp_path):
+    _create_pending_request(monkeypatch, tmp_path)
+    mission_request = approvals.create_approval_request(
+        "calculator", {"expression": "12 * 12"}, execution_mode="mission"
+    )
+    decision = client.post(
+        f"/approvals/{mission_request['id']}/decision",
+        json={"decision": "approve"},
+    )
+    assert decision.status_code == 200
+
+    executed = client.post(f"/approvals/{mission_request['id']}/execute")
+    assert executed.status_code == 409
+    assert approvals.get_approval_request(mission_request["id"])["status"] == "approved"
