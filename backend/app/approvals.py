@@ -55,9 +55,15 @@ def initialize_approval_tables() -> None:
                 created_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 decided_at TEXT,
-                consumed_at TEXT
+                consumed_at TEXT,
+                execution_mode TEXT NOT NULL DEFAULT 'direct'
             )
         """)
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(approval_requests)")}
+        if "execution_mode" not in columns:
+            connection.execute(
+                "ALTER TABLE approval_requests ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'direct'"
+            )
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_approval_status_expiry
             ON approval_requests(status, expires_at)
@@ -74,6 +80,7 @@ def _public_record(row: sqlite3.Row) -> dict[str, Any]:
         "expires_at": row["expires_at"],
         "decided_at": row["decided_at"],
         "consumed_at": row["consumed_at"],
+        "execution_mode": row["execution_mode"],
     }
 
 
@@ -81,8 +88,9 @@ def create_approval_request(
     tool_name: str,
     arguments: dict[str, Any],
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
+    execution_mode: str = "direct",
 ) -> dict[str, Any]:
-    """Persist the exact proposed call; never execute it here."""
+    """Persist the exact proposed call and its authorized execution path."""
     if not isinstance(tool_name, str) or not tool_name.strip() or len(tool_name) > 100:
         raise ValueError("A valid tool name is required.")
     if not isinstance(arguments, dict):
@@ -91,6 +99,8 @@ def create_approval_request(
         raise ValueError("Approval lifetime must be an integer.")
     if not 1 <= ttl_seconds <= MAX_TTL_SECONDS:
         raise ValueError(f"Approval lifetime must be between 1 and {MAX_TTL_SECONDS} seconds.")
+    if execution_mode not in {"direct", "mission"}:
+        raise ValueError("Execution mode must be 'direct' or 'mission'.")
 
     try:
         arguments_json = json.dumps(
@@ -108,9 +118,9 @@ def create_approval_request(
     with _connection() as connection:
         connection.execute(
             """INSERT INTO approval_requests
-               (id, tool_name, arguments_json, status, created_at, expires_at)
-               VALUES (?, ?, ?, 'pending', ?, ?)""",
-            (request_id, tool_name.strip(), arguments_json, created_at, expires_at),
+               (id, tool_name, arguments_json, status, created_at, expires_at, execution_mode)
+               VALUES (?, ?, ?, 'pending', ?, ?, ?)""",
+            (request_id, tool_name.strip(), arguments_json, created_at, expires_at, execution_mode),
         )
 
     try:
