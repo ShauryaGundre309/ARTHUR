@@ -13,7 +13,12 @@ from typing import Any, Callable
 import httpx
 from dotenv import load_dotenv
 
-from app.security import check_tool_permission, record_audit_event
+from app.approvals import create_approval_request, consume_approved_request
+from app.security import (
+    check_tool_permission,
+    get_tool_policy,
+    record_audit_event,
+)
 
 load_dotenv()
 
@@ -224,10 +229,86 @@ def list_tools() -> list[dict[str, str]]:
     ]
 
 
-def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Execute a registered tool through permission and audit checks.
+def _validate_tool_arguments(name: str, arguments: dict[str, Any]) -> None:
+    """Validate the exact public argument schema for a registered tool."""
+    if name == "calculator" and set(arguments) != {"expression"}:
+        raise ValueError(
+            "Calculator requires exactly one argument: expression."
+        )
+    if name == "web_search" and set(arguments) != {"query"}:
+        raise ValueError(
+            "Web search requires exactly one argument: query."
+        )
 
-    Audit events store argument names only, never their values.
+
+def _run_registered_tool(
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    approved: bool = False,
+) -> dict[str, Any]:
+    """Run a registered tool after the caller has enforced its permission."""
+    policy = get_tool_policy(name)
+    permission = policy["permission"]
+
+    if permission == "deny":
+        raise PermissionError(f"Tool '{name}' is blocked by policy.")
+    if permission == "approval_required" and not approved:
+        raise PermissionError(f"Tool '{name}' requires explicit approval.")
+    if permission not in {"allow", "approval_required"}:
+        raise PermissionError(f"Tool '{name}' has an invalid permission policy.")
+
+    try:
+        return TOOLS[name](**arguments)
+    except TypeError as exc:
+        raise ValueError("Invalid tool arguments.") from exc
+
+
+def execute_approved_tool(request_id: str) -> dict[str, Any]:
+    """Consume and execute the exact immutable call stored in an approved request."""
+    request = consume_approved_request(request_id)
+    name = request["tool_name"]
+    arguments = request["arguments"]
+
+    if name not in TOOLS:
+        raise ValueError("The approved tool is no longer registered.")
+    if not isinstance(arguments, dict):
+        raise ValueError("Stored approval arguments are invalid.")
+
+    _validate_tool_arguments(name, arguments)
+
+    started = time.monotonic()
+    try:
+        result = _run_registered_tool(name, arguments, approved=True)
+        record_audit_event(
+            tool_name=name,
+            outcome="success",
+            duration_ms=round((time.monotonic() - started) * 1000, 2),
+            argument_keys=sorted(arguments),
+        )
+        return {
+            "status": "executed",
+            "tool_used": name,
+            "tool_result": result,
+        }
+    except Exception as exc:
+        try:
+            record_audit_event(
+                tool_name=name,
+                outcome="error",
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
+                argument_keys=sorted(arguments),
+                error_type=type(exc).__name__,
+            )
+        except Exception:
+            pass
+        raise
+
+
+def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Execute an allowed tool or create a persistent approval request.
+
+    Approval-required tools are never executed during request creation.
     """
     started = time.monotonic()
     argument_keys: list[str] = []
@@ -235,35 +316,32 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     try:
         if not isinstance(arguments, dict):
             raise ValueError("Tool arguments must be an object.")
-
         argument_keys = sorted(
             key for key in arguments if isinstance(key, str)
         )
-
-        # Preserve the expected error for unknown or unavailable tools.
         if name not in TOOLS:
             raise ValueError(f"Unknown or unavailable tool: {name}")
 
-        # Enforce policy before invoking the tool.
-        check_tool_permission(name)
+        _validate_tool_arguments(name, arguments)
+        policy = get_tool_policy(name)
+        permission = policy["permission"]
 
-        if name == "calculator":
-            if set(arguments) != {"expression"}:
-                raise ValueError(
-                    "Calculator requires exactly one argument: expression."
-                )
+        if permission == "deny":
+            check_tool_permission(name)
+        if permission == "approval_required":
+            request = create_approval_request(name, arguments)
+            return {
+                "status": "approval_pending",
+                "approval_request": request,
+                "message": (
+                    f"Tool '{name}' is waiting for your explicit approval. "
+                    "It has not been executed."
+                ),
+            }
+        if permission != "allow":
+            check_tool_permission(name)
 
-        elif name == "web_search":
-            if set(arguments) != {"query"}:
-                raise ValueError(
-                    "Web search requires exactly one argument: query."
-                )
-
-        try:
-            result = TOOLS[name](**arguments)
-        except TypeError as exc:
-            raise ValueError("Invalid tool arguments.") from exc
-
+        result = _run_registered_tool(name, arguments)
         try:
             record_audit_event(
                 tool_name=name,
@@ -272,24 +350,18 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 argument_keys=argument_keys,
             )
         except Exception:
-            # Do not misreport an already-executed tool due to log failure.
             pass
-
         return result
 
     except Exception as exc:
         try:
             record_audit_event(
                 tool_name=name if isinstance(name, str) else "<invalid>",
-                outcome=(
-                    "blocked" if isinstance(exc, PermissionError) else "error"
-                ),
+                outcome=("blocked" if isinstance(exc, PermissionError) else "error"),
                 duration_ms=round((time.monotonic() - started) * 1000, 2),
                 argument_keys=argument_keys,
                 error_type=type(exc).__name__,
             )
         except Exception:
-            # Logging must not mask the original exception.
             pass
-
         raise
