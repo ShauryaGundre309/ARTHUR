@@ -36,7 +36,8 @@ from app.missions import (
 
 )
 
-from app.tools import execute_tool, list_tools
+from app.approvals import get_approval_request
+from app.tools import execute_approved_tool, execute_tool, list_tools
 
 
 
@@ -1159,6 +1160,38 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
         if step["status"] == "completed":
             continue
 
+        resume_approval = None
+        stored_step_result = step.get("result")
+        if isinstance(stored_step_result, str):
+            try:
+                stored_marker = json.loads(stored_step_result)
+            except (TypeError, ValueError):
+                stored_marker = None
+
+            if (
+                isinstance(stored_marker, dict)
+                and stored_marker.get("approval_pending") is True
+            ):
+                request_id = stored_marker.get("approval_request_id")
+                approval = (
+                    get_approval_request(request_id)
+                    if isinstance(request_id, str)
+                    else None
+                )
+
+                if approval and approval["status"] == "pending":
+                    change_mission_status(mission_id, "paused")
+                    return get_mission(mission_id)
+
+                if approval and approval["status"] == "approved":
+                    resume_approval = stored_marker
+                else:
+                    # Rejected or expired requests are not executable.
+                    # Clear the marker so a fresh request can be created.
+                    change_step_status(
+                        mission_id, step["id"], "pending", result=None
+                    )
+
         try:
             mission = get_mission(mission_id)
 
@@ -1177,16 +1210,45 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
             change_step_status(mission_id, step["id"], "running")
 
             completed_context = _completed_context(mission)
-            action = _select_action(
-                mission,
-                step,
-                completed_context,
-            )
 
-            tool_result = execute_tool(
-                action["tool"],
-                action["arguments"],
-            )
+            if resume_approval is not None:
+                action = {
+                    "tool": resume_approval["tool"],
+                    "arguments": resume_approval["arguments"],
+                }
+                approved_result = execute_approved_tool(
+                    resume_approval["approval_request_id"]
+                )
+                tool_result = approved_result["tool_result"]
+            else:
+                action = _select_action(
+                    mission,
+                    step,
+                    completed_context,
+                )
+                tool_result = execute_tool(
+                    action["tool"],
+                    action["arguments"],
+                )
+
+                if (
+                    isinstance(tool_result, dict)
+                    and tool_result.get("status") == "approval_pending"
+                ):
+                    approval_request = tool_result["approval_request"]
+                    change_step_status(
+                        mission_id,
+                        step["id"],
+                        "pending",
+                        result=json.dumps({
+                            "approval_pending": True,
+                            "approval_request_id": approval_request["id"],
+                            "tool": action["tool"],
+                            "arguments": action["arguments"],
+                        }, ensure_ascii=False),
+                    )
+                    change_mission_status(mission_id, "paused")
+                    return get_mission(mission_id)
 
             verification = _verify_result(
                 mission=mission,
