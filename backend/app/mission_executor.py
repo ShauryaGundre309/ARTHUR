@@ -1185,9 +1185,16 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
 
                 if approval and approval["status"] == "approved":
                     resume_approval = stored_marker
+                elif approval and approval["status"] == "rejected":
+                    # A rejection is an explicit human decision. Keep the
+                    # mission paused and preserve the marker; never silently
+                    # submit the same action for approval again.
+                    change_mission_status(mission_id, "paused")
+                    return get_mission(mission_id)
                 else:
-                    # Rejected or expired requests are not executable.
-                    # Clear the marker so a fresh request can be created.
+                    # Expired approvals are no longer valid. On an explicit
+                    # mission resume, clear the stale marker and request a
+                    # fresh approval for the exact proposed action.
                     change_step_status(
                         mission_id, step["id"], "pending", result=None
                     )
