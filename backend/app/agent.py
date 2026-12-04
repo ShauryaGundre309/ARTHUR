@@ -415,6 +415,19 @@ def run_agent(user_message, history=None):
         )
 
         if isinstance(tool_result, dict):
+            if tool_result.get("status") == "approval_pending":
+                request = tool_result.get("approval_request", {})
+                return {
+                    "status": "approval_pending",
+                    "answer": (
+                        "This action needs your approval before it can run. "
+                        "No action has been executed."
+                    ),
+                    "tool_used": tool_name,
+                    "tool_result": tool_result,
+                    "approval_request": request,
+                }
+
             if (
                 tool_result.get("status") == "error"
                 or tool_result.get("success") is False
