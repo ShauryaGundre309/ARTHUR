@@ -105,7 +105,7 @@ def create_approval_request(
     created_at = now.isoformat()
     expires_at = (now + timedelta(seconds=ttl_seconds)).isoformat()
 
-    with _connect() as connection:
+    with _connection() as connection:
         connection.execute(
             """INSERT INTO approval_requests
                (id, tool_name, arguments_json, status, created_at, expires_at)
@@ -125,7 +125,7 @@ def create_approval_request(
 
 
 def get_approval_request(request_id: str) -> dict[str, Any] | None:
-    with _connect() as connection:
+    with _connection() as connection:
         row = connection.execute(
             "SELECT * FROM approval_requests WHERE id = ?", (request_id,)
         ).fetchone()
@@ -140,7 +140,7 @@ def list_approval_requests(
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
         raise ValueError("Limit must be between 1 and 200.")
 
-    with _connect() as connection:
+    with _connection() as connection:
         if status is None:
             rows = connection.execute(
                 "SELECT * FROM approval_requests ORDER BY created_at DESC LIMIT ?",
@@ -161,7 +161,7 @@ def decide_approval_request(request_id: str, decision: str) -> dict[str, Any]:
         raise ValueError("Decision must be 'approve' or 'reject'.")
 
     now = _now()
-    with _connect() as connection:
+    with _connection() as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT * FROM approval_requests WHERE id = ?", (request_id,)
@@ -211,7 +211,7 @@ def decide_approval_request(request_id: str, decision: str) -> dict[str, Any]:
 def consume_approved_request(request_id: str) -> dict[str, Any]:
     """Atomically consume an approval once and return its immutable call data."""
     now = _now()
-    with _connect() as connection:
+    with _connection() as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT * FROM approval_requests WHERE id = ?", (request_id,)
