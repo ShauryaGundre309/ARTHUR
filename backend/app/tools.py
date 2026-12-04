@@ -266,6 +266,21 @@ def _run_registered_tool(
 
 def execute_approved_tool(request_id: str) -> dict[str, Any]:
     """Consume and execute the exact immutable call stored in an approved request."""
+    # Check current policy before consuming the one-time approval. A policy
+    # downgrade must block execution without destroying the user's approval.
+    pending_request = __import__(
+        "app.approvals", fromlist=["get_approval_request"]
+    ).get_approval_request(request_id)
+    if pending_request is None:
+        raise LookupError("Approval request not found.")
+    current_policy = get_tool_policy(pending_request["tool_name"])
+    if current_policy["permission"] == "deny":
+        raise PermissionError(
+            f"Tool '{pending_request['tool_name']}' is blocked by current policy."
+        )
+    if current_policy["permission"] not in {"allow", "approval_required"}:
+        raise PermissionError("Tool has an invalid current permission policy.")
+
     request = consume_approved_request(request_id)
     name = request["tool_name"]
     arguments = request["arguments"]
