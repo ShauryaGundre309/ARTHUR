@@ -26,6 +26,12 @@ TOOL_POLICIES: dict[str, dict[str, Any]] = {
         "description": "External read-only search request.",
         "retry_safe": True,
     },
+    "web_extract": {
+        "risk": "low",
+        "permission": "allow",
+        "description": "External read-only extraction of public web pages.",
+        "retry_safe": True,
+    },
 }
 
 _AUDIT_LOCK = threading.Lock()
