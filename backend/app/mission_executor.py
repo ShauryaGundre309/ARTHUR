@@ -206,7 +206,9 @@ def plan_mission(goal: str) -> dict[str, Any]:
                 "file access, shell execution, laptop control, email, messaging, "
                 "purchases, account changes, or other integrations unless listed. "
                 "If essential information is missing, use needs_clarification, "
-                "provide concise questions, and return no steps. If the goal "
+                "always provide at least one specific, useful clarifying question, "
+                "and return no steps. Never return an empty clarifying_questions "
+                "list for this status. If the goal "
                 "requires unavailable actions, use unsupported, list the missing "
                 "capabilities, and return no steps. Do not pretend research can "
                 "perform an external action. Use ready only when sufficiently "
@@ -223,16 +225,29 @@ def plan_mission(goal: str) -> dict[str, Any]:
     status = plan.get("status")
     if status == "needs_clarification":
         questions = plan.get("clarifying_questions")
-        if not isinstance(questions, list) or not questions or any(
-            not isinstance(item, str) or not item.strip() for item in questions
-        ):
-            raise MissionExecutionError(
-                "The planner requested clarification but returned no usable questions."
-            )
+        usable_questions = (
+            [
+                item.strip()[:500]
+                for item in questions
+                if isinstance(item, str) and item.strip()
+            ][:5]
+            if isinstance(questions, list)
+            else []
+        )
+
+        # Small local models sometimes classify a goal correctly but omit
+        # the actual question. Recover with a safe deterministic question
+        # rather than turning an ordinary clarification into HTTP 502.
+        if not usable_questions:
+            usable_questions = [
+                "What specific aspect of your performance should I analyze, "
+                "and what data or time period should I use?"
+            ]
+
         raise MissionPlanningError(
             "clarification_required",
             "This goal needs more information before ARTHUR can create a reliable mission.",
-            [item.strip()[:500] for item in questions[:5]],
+            usable_questions,
         )
 
     if status == "unsupported":
