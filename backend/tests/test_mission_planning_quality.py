@@ -536,3 +536,68 @@ def test_invalid_step_count_repair_failure_does_not_save_mission(
 
     assert len(calls) == 2
     assert missions.list_missions() == []
+
+
+def test_quality_repair_accepts_omitted_dependencies_using_sequential_default(
+    monkeypatch,
+):
+    monkeypatch.setattr(mission_executor, "_ollama_json", lambda messages: {
+        "title": "Evidence-Based Comparison",
+        "steps": [
+            {
+                "title": "Research options",
+                "description": "Find credible official sources and verify important claims.",
+            },
+            {
+                "title": "Compare options",
+                "description": "Compare the options using the gathered sources and criteria.",
+            },
+            {
+                "title": "Recommend the best option",
+                "description": "Recommend the best option using evidence and explain the trade-offs.",
+            },
+        ],
+    })
+
+    repaired, failure = mission_executor._repair_plan_quality_with_diagnostic(
+        "Research and compare three options, then recommend the best.",
+        "Initial plan",
+        [{"title": "Initial", "description": "Find options."}],
+        ["The plan needs a final evidence-based recommendation."],
+    )
+
+    assert failure is None
+    assert repaired is not None
+    assert [step["depends_on"] for step in repaired[1]] == [[], [1], [1, 2]]
+
+
+def test_quality_repair_reports_the_exact_remaining_quality_issue(monkeypatch):
+    monkeypatch.setattr(mission_executor, "_ollama_json", lambda messages: {
+        "title": "Incomplete Comparison",
+        "steps": [
+            {
+                "title": "Research options",
+                "description": "Find credible sources and verify claims.",
+            },
+            {
+                "title": "Compare options",
+                "description": "Compare features and value.",
+            },
+            {
+                "title": "Recommend the best option",
+                "description": "Choose the best option.",
+            },
+        ],
+    })
+
+    repaired, failure = mission_executor._repair_plan_quality_with_diagnostic(
+        "Research and compare three options, then recommend the best.",
+        "Initial plan",
+        [{"title": "Initial", "description": "Find options."}],
+        ["The final recommendation needs evidence."],
+    )
+
+    assert repaired is None
+    assert failure is not None
+    assert "final recommendation must be justified" in failure
+
