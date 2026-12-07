@@ -578,6 +578,9 @@ def execute_mission_endpoint(mission_id: str):
     except MissionExecutionError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
+    except PermissionError as exc:
+        raise HTTPException(status_code=423, detail=str(exc))
+
 
 @app.get("/missions/{mission_id}")
 def get_mission_endpoint(mission_id: str):
