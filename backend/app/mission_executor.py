@@ -319,7 +319,7 @@ def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
         )
 
     recommendation_intent = re.search(
-        r"\\b(recommend(?:ation)?|best|which (?:one|option|laptop)|"
+        r"\b(recommend(?:ation)?|best|which (?:one|option|laptop)|"
         r"what should i (?:buy|choose)|choose the best|select the best)\\b",
         goal.casefold(),
     )
@@ -328,7 +328,7 @@ def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
             f"{steps[-1]['title']} {steps[-1]['description']}"
         ).casefold()
         if not re.search(
-            r"\\b(recommend|recommendation|final (?:choice|verdict)|"
+            r"\b(recommend|recommendation|final (?:choice|verdict)|"
             r"best (?:option|choice)|select the best|choose the best)\\b",
             final_step_text,
         ):
