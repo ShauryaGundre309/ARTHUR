@@ -1230,6 +1230,7 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                     resume_approval["approval_request_id"]
                 )
                 tool_result = approved_result["tool_result"]
+                ensure_execution_allowed()
             else:
                 action = _select_action(
                     mission,
@@ -1243,6 +1244,7 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                     execution_mode="mission",
                 )
 
+                ensure_execution_allowed()
                 if (
                     isinstance(tool_result, dict)
                     and tool_result.get("status") == "approval_pending"
@@ -1271,6 +1273,7 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                 tool_arguments=action["arguments"],
             )
 
+            ensure_execution_allowed()
             if verification["verdict"] != "verified":
                 raise MissionExecutionError(
                     "Step verification did not pass. "
@@ -1305,6 +1308,18 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                 pass
             return get_mission(mission_id)
         except Exception as exc:
+            # If the stop was activated during verification/state persistence,
+            # preserve the mission as paused rather than marking it failed.
+            from app.emergency_stop import is_emergency_stop_active
+            if is_emergency_stop_active():
+                current = get_mission(mission_id)
+                if current and current["status"] == "running":
+                    try:
+                        change_mission_status(mission_id, "paused")
+                    except ValueError:
+                        pass
+                return get_mission(mission_id)
+
             error_message = str(exc).strip() or type(exc).__name__
             persistence_errors: list[str] = []
 
