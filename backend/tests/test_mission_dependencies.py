@@ -286,17 +286,17 @@ def test_planner_falls_back_to_sequential_order_for_missing_dependency_position(
             "steps": [
                 {
                     "title": "Research laptops",
-                    "description": "Collect three laptop options",
+                    "description": "Collect three laptop options from credible sources and verify key claims",
                     "depends_on": [4],
                 },
                 {
                     "title": "Compare laptops",
-                    "description": "Compare the collected options",
+                    "description": "Compare the collected options using gathered evidence and criteria",
                     "depends_on": [1, 7],
                 },
                 {
                     "title": "Recommend a laptop",
-                    "description": "Choose the strongest option",
+                    "description": "Recommend the strongest option based on evidence and explain trade-offs",
                     "depends_on": [2],
                 },
             ],
@@ -323,11 +323,11 @@ def test_planner_repairs_invalid_dependencies_once_and_preserves_independent_ste
             "clarifying_questions": [],
             "unsupported_capabilities": [],
             "steps": [
-                {"title": "Research laptops", "description": "Find three options", "depends_on": [5]},
+                {"title": "Research laptops", "description": "Find three options from credible sources and verify key claims", "depends_on": [5]},
                 {"title": "Evaluate CPU and GPU", "description": "Compare compute performance", "depends_on": [1, 9]},
                 {"title": "Evaluate memory and display", "description": "Compare memory and screens", "depends_on": [1, 9]},
                 {"title": "Compare finalists", "description": "Compare the researched options", "depends_on": [1, 2, 3]},
-                {"title": "Recommend", "description": "Choose the best fit", "depends_on": [4]},
+                {"title": "Recommend", "description": "Recommend the best fit based on evidence and explain trade-offs", "depends_on": [4]},
             ],
         },
         {
@@ -380,12 +380,12 @@ def test_planner_persists_explicit_step_dependencies(dependency_database, monkey
             "steps": [
                 {
                     "title": "Compare results",
-                    "description": "Compare the collected results",
+                    "description": "Compare the collected results using credible sources and evidence",
                     "depends_on": [2],
                 },
                 {
                     "title": "Collect results",
-                    "description": "Collect the required results",
+                    "description": "Collect the required results from credible sources and verify key claims",
                     "depends_on": [],
                 },
             ],
