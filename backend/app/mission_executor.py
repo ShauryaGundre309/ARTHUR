@@ -390,6 +390,44 @@ def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
             "evaluation of the requested options or criteria."
         )
 
+    # Keep domain-specific checks narrow: generic research missions should
+    # not inherit laptop-specific requirements.
+    ai_laptop_intent = (
+        re.search(r"\b(laptops?|notebooks?)\b", goal_text)
+        and re.search(
+            r"\b(ai|artificial intelligence|machine learning|deep learning|llm)\b",
+            goal_text,
+        )
+    )
+    if ai_laptop_intent:
+        if not re.search(r"\b(vram|video memory|gpu memory)\b", step_text):
+            issues.append(
+                "For AI/ML laptop research, explicitly compare dedicated GPU memory "
+                "(VRAM) and explain its impact on model size and local workloads."
+            )
+        if not re.search(r"\b(cuda|compute capability|gpu architecture|gpu acceleration)\b", step_text):
+            issues.append(
+                "For AI/ML laptop research, assess GPU compute compatibility and "
+                "the relevant software ecosystem; do not compare GPUs by name alone."
+            )
+        if not re.search(r"\b(thermal|thermals|cooling|sustained performance)\b", step_text):
+            issues.append(
+                "Assess sustained performance under long AI/ML workloads, including "
+                "cooling and thermal throttling."
+            )
+        if not re.search(
+            r"\b(?:gtx|rtx|radeon|geforce|core i[3579]|ryzen [3579])\s*[- ]?\d{3,5}\b",
+            goal_text,
+        ) and re.search(
+            r"\b(?:gtx|rtx|radeon|geforce|core i[3579]|ryzen [3579])\s*[- ]?\d{3,5}\b",
+            step_text,
+        ):
+            issues.append(
+                "Remove specific CPU/GPU model numbers that the user did not request. "
+                "Compare current, actually available configurations without inventing "
+                "a fixed hardware shortlist."
+            )
+
     recommendation_intent = re.search(
         r"\b(recommend(?:ation)?|best|which (?:one|option|laptop)|"
         r"what should i (?:buy|choose)|choose the best|select the best)\b",
@@ -468,8 +506,12 @@ def _repair_plan_quality(
                 "include a final step that uses gathered evidence and criteria to justify the "
                 "recommendation and explain material trade-offs. "
                 "Do not invent technical minimums, arbitrary thresholds, obsolete technologies, "
-                "or requirements the user did not request. Evaluate criteria relevant to the "
-                "stated use cases; mark unavailable evidence as unknown rather than guessing. "
+                "specific component model numbers, or requirements the user did not request. "
+                "For AI/ML laptop research, explicitly evaluate GPU VRAM, GPU compute/software "
+                "compatibility, RAM, storage, sustained performance, cooling, and workload fit. "
+                "Compare actual current configurations rather than assuming old example GPUs or "
+                "fixed CPU/RAM tiers. Evaluate criteria relevant to the stated use cases; mark "
+                "unavailable evidence as unknown rather than guessing. "
                 "Use only genuine dependencies and keep the graph acyclic. Do not claim any "
                 "research or action has already happened. If safe repair is not possible, "
                 "return an empty object."
@@ -582,8 +624,11 @@ def plan_mission(goal: str) -> dict[str, Any]:
                 "should depend on that comparison. Do not create a long artificial chain. "
                 "Do not add dependencies merely to force an arbitrary order. "
                 "For product or technical research, do not invent minimum specifications, "
-                "arbitrary thresholds, or obsolete technologies. Evaluate criteria against "
-                "the user's stated use cases and constraints; distinguish verified facts "
+                "arbitrary thresholds, obsolete technologies, or specific component model "
+                "numbers that the user did not request. For AI/ML laptop goals, consider GPU "
+                "VRAM, GPU compute/software compatibility, RAM, storage, sustained performance, "
+                "cooling, and workload fit. Evaluate criteria against the user's stated use "
+                "cases and constraints; distinguish verified facts "
                 "from unknown information. When the user asks for a recommendation, include "
                 "a final recommendation step that weighs the evidence and explains the best "
                 "option. Avoid one step per specification; group related criteria. "
