@@ -200,6 +200,54 @@ def list_missions(limit=50):
         ]
 
 
+def claim_mission_for_execution(mission_id):
+    """Atomically claim a pending/paused mission for a single executor."""
+    with _connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        mission = _get_mission(connection, mission_id)
+        if mission is None:
+            return None
+        if mission["status"] not in {"pending", "paused"}:
+            raise ValueError(
+                "Only pending or paused missions can be claimed for execution."
+            )
+        if any(step["status"] == "running" for step in mission["steps"]):
+            raise ValueError(
+                "This mission has an interrupted running step; resolve it before resuming."
+            )
+        if any(step["status"] == "failed" for step in mission["steps"]):
+            raise ValueError(
+                "This mission contains a failed step and cannot currently resume."
+            )
+        cursor = connection.execute(
+            """UPDATE missions SET status = 'running', updated_at = ?
+               WHERE id = ? AND status IN ('pending', 'paused')""",
+            (_now(), mission_id),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("Another request already claimed this mission.")
+        return _get_mission(connection, mission_id)
+
+
+def cancel_mission(mission_id):
+    """Cancel only a mission that is not actively executing."""
+    with _connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        mission = _get_mission(connection, mission_id)
+        if mission is None:
+            return None
+        if mission["status"] not in {"pending", "paused"}:
+            raise ValueError(
+                "Only pending or paused missions can be cancelled directly. "
+                "Stop active execution first."
+            )
+        connection.execute(
+            "UPDATE missions SET status = 'cancelled', updated_at = ? WHERE id = ?",
+            (_now(), mission_id),
+        )
+        return _get_mission(connection, mission_id)
+
+
 def change_mission_status(mission_id, new_status):
     if new_status not in MISSION_STATUSES:
         raise ValueError("Invalid mission status.")
