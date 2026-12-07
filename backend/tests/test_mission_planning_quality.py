@@ -474,3 +474,65 @@ def test_unverified_freshness_assumption_is_replaced_with_verification_requireme
     assert "Current market prices and specifications are up-to-date." not in result
     assert "The user has a budget of ₹1,00,000." in result
     assert any("not presumed current" in item for item in result)
+
+
+@pytest.mark.parametrize("invalid_steps", [[], [None] * 11])
+def test_invalid_step_count_is_repaired_once_without_saving_bad_plan(
+    isolated_missions, monkeypatch, invalid_steps
+):
+    calls = []
+
+    def fake_ollama(messages):
+        calls.append(messages)
+        if len(calls) == 1:
+            return {
+                "status": "ready",
+                "title": "Simple Task",
+                "assumptions": [],
+                "clarifying_questions": [],
+                "unsupported_capabilities": [],
+                "steps": invalid_steps,
+            }
+        return {
+            "steps": [
+                {
+                    "title": "Complete the task",
+                    "description": "Carry out the requested task and check the result.",
+                    "depends_on": [],
+                }
+            ]
+        }
+
+    monkeypatch.setattr(mission_executor, "_ollama_json", fake_ollama)
+    mission = mission_executor.plan_mission("Complete a simple task.")
+
+    assert len(calls) == 2
+    assert mission["status"] == "pending"
+    assert len(mission["steps"]) == 1
+    assert any("regenerated" in item for item in mission["planning_assumptions"])
+
+
+def test_invalid_step_count_repair_failure_does_not_save_mission(
+    isolated_missions, monkeypatch
+):
+    calls = []
+
+    def fake_ollama(messages):
+        calls.append(messages)
+        if len(calls) == 1:
+            return {
+                "status": "ready",
+                "title": "Broken Plan",
+                "assumptions": [],
+                "steps": [],
+            }
+        return {"steps": []}
+
+    monkeypatch.setattr(mission_executor, "_ollama_json", fake_ollama)
+    with pytest.raises(
+        mission_executor.MissionExecutionError, match="one recovery attempt"
+    ):
+        mission_executor.plan_mission("Complete a simple task.")
+
+    assert len(calls) == 2
+    assert missions.list_missions() == []
