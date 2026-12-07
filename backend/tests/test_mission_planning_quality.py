@@ -276,7 +276,7 @@ def test_recommendation_plan_without_final_recommendation_is_repaired(
     assert "recommend" in (
         mission["steps"][-1]["title"] + " " + mission["steps"][-1]["description"]
     ).casefold()
-    assert any("refined" in item for item in mission["planning_assumptions"])
+    assert mission["planning_assumptions"] == []
 
 
 def test_quality_repair_failure_does_not_save_incomplete_recommendation_plan(
@@ -509,7 +509,7 @@ def test_invalid_step_count_is_repaired_once_without_saving_bad_plan(
     assert len(calls) == 2
     assert mission["status"] == "pending"
     assert len(mission["steps"]) == 1
-    assert any("regenerated" in item for item in mission["planning_assumptions"])
+    assert mission["planning_assumptions"] == []
 
 
 def test_invalid_step_count_repair_failure_does_not_save_mission(
