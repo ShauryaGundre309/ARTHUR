@@ -214,8 +214,9 @@ def resolve_execution_attempt(
 
     Mission-linked decisions update the step in the same SQLite transaction.
     A retry authorization resets the step to pending but never executes it.
-    A successful attempt is eligible only while its linked mission step is
-    still running, which indicates a crash before step completion was saved.
+    Successful attempts may be retried after either an interrupted running step
+    or a failed verification step, but only with explicit human authorization
+    and a tool policy that marks the operation retry-safe.
     """
     allowed = {"confirmed_completed", "confirmed_failed", "retry_authorized"}
     if decision not in allowed:
@@ -235,15 +236,16 @@ def resolve_execution_attempt(
         mission_id = row["mission_id"]
         step_id = row["step_id"]
         eligible_statuses = {"interrupted"}
-        # A tool may have returned successfully immediately before a process
-        # crash, while its mission step is still marked running. That is a
-        # recovery boundary too: tool success is not proof of goal completion.
+        # A tool may have returned successfully before either a process crash
+        # or a verifier failure. A successful tool call is not proof that the
+        # mission step achieved its goal; retry requires human authorization
+        # and a tool policy that marks the operation retry-safe.
         if mission_id is not None and step_id is not None:
             eligible_statuses.add("succeeded")
         if row["status"] not in eligible_statuses:
             raise ValueError(
-                "Only interrupted attempts, or successful attempts still "
-                "attached to an interrupted mission step, can be resolved."
+                "Only interrupted attempts or successful mission-linked "
+                "attempts can be resolved."
             )
         if row["resolution"] is not None:
             raise ValueError("This execution attempt has already been resolved.")
@@ -255,20 +257,48 @@ def resolve_execution_attempt(
             ).fetchone()
             if mission is None:
                 raise LookupError("Linked mission not found.")
-            if mission["status"] != "paused":
-                raise ValueError("Linked mission must be paused before resolution.")
             step = connection.execute(
-                """SELECT status FROM mission_steps
+                """SELECT status, error FROM mission_steps
                    WHERE id = ? AND mission_id = ?""",
                 (step_id, mission_id),
             ).fetchone()
             if step is None:
                 raise LookupError("Linked mission step not found.")
-            if step["status"] != "running":
-                raise ValueError("Linked mission step is no longer awaiting recovery.")
+            interrupted_recovery = (
+                mission["status"] == "paused"
+                and step["status"] == "running"
+            )
+            verification_retry = (
+                decision == "retry_authorized"
+                and row["status"] == "succeeded"
+                and mission["status"] == "failed"
+                and step["status"] == "failed"
+            )
+            if not interrupted_recovery and not verification_retry:
+                raise ValueError(
+                    "The linked mission and step are not in a supported "
+                    "human-recovery state."
+                )
+
+            if verification_retry:
+                other_incomplete = connection.execute(
+                    """SELECT COUNT(*) AS count FROM mission_steps
+                       WHERE mission_id = ? AND id != ?
+                         AND status IN ('running', 'failed')""",
+                    (mission_id, step_id),
+                ).fetchone()["count"]
+                if other_incomplete:
+                    raise ValueError(
+                        "Resolve other failed or interrupted mission steps first."
+                    )
 
             now = _now()
             if decision == "confirmed_completed":
+                if not interrupted_recovery:
+                    raise ValueError(
+                        "A failed verification step cannot be marked completed "
+                        "through execution-attempt recovery."
+                    )
                 connection.execute(
                     """UPDATE mission_steps
                        SET status = 'completed', result = ?, error = NULL,
@@ -282,6 +312,11 @@ def resolve_execution_attempt(
                     ),
                 )
             elif decision == "confirmed_failed":
+                if not interrupted_recovery:
+                    raise ValueError(
+                        "A failed verification step can only be retried, "
+                        "not resolved as an interrupted action."
+                    )
                 connection.execute(
                     """UPDATE mission_steps
                        SET status = 'failed', result = NULL, error = ?,
@@ -300,6 +335,12 @@ def resolve_execution_attempt(
                            updated_at = ? WHERE id = ? AND mission_id = ?""",
                     (now, step_id, mission_id),
                 )
+                if verification_retry:
+                    connection.execute(
+                        """UPDATE missions SET status = 'paused', updated_at = ?
+                           WHERE id = ? AND status = 'failed'""",
+                        (now, mission_id),
+                    )
             connection.execute(
                 "UPDATE missions SET updated_at = ? WHERE id = ?",
                 (now, mission_id),
