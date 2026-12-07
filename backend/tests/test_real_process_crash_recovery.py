@@ -142,6 +142,7 @@ second_mission_recovery = missions.recover_interrupted_missions()
 print(json.dumps({
     "recovered_attempts": recovered_attempts,
     "recovered_missions": recovered_missions,
+    "running_before": running_before,
     "attempt_count": len(attempts),
     "attempt_status": attempts[0]["status"],
     "interruption_reason": attempts[0]["interruption_reason"],
@@ -163,6 +164,7 @@ print(json.dumps({
     result = json.loads(restarted.stdout.strip().splitlines()[-1])
     assert result["recovered_attempts"] == 1
     assert len(result["recovered_missions"]) == 1
+    assert result["recovered_missions"] == result["running_before"]
     assert result["attempt_count"] == 1
     assert result["attempt_status"] == "interrupted"
     assert result["interruption_reason"] == "process_restart"
