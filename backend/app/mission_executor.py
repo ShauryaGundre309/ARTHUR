@@ -852,10 +852,6 @@ def plan_mission(goal: str) -> dict[str, Any]:
                 "and its one recovery attempt did not produce a valid plan. "
                 "No mission was saved."
             )
-        planning_assumptions.append(
-            "The planner returned an invalid step list; ARTHUR regenerated and "
-            "validated the step list once."
-        )
 
     clean_steps: list[dict[str, Any]] = []
     seen_steps: set[tuple[str, str]] = set()
@@ -903,9 +899,6 @@ def plan_mission(goal: str) -> dict[str, Any]:
                 + (repair_failure or "unspecified validation failure")
             )
         title, clean_steps = repaired_plan
-        planning_assumptions.append(
-            "ARTHUR refined the generated plan once to address structural quality issues."
-        )
 
     dependency_error = _dependency_validation_error(clean_steps)
     if dependency_error:
@@ -918,10 +911,6 @@ def plan_mission(goal: str) -> dict[str, Any]:
         )
         if repaired_steps is not None:
             clean_steps = repaired_steps
-            planning_assumptions.append(
-                "The planner produced an invalid dependency graph; ARTHUR repaired "
-                "the dependencies and validated the repaired graph."
-            )
         else:
             clean_steps = [
                 {
