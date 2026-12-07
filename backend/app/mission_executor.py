@@ -405,7 +405,7 @@ def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
                 "For AI/ML laptop research, explicitly compare dedicated GPU memory "
                 "(VRAM) and explain its impact on model size and local workloads."
             )
-        if not re.search(r"\b(cuda|compute capability|gpu architecture|gpu acceleration)\b", step_text):
+        if not re.search(r"\b(cuda|compute capability|gpu architecture|gpu acceleration|gpu compute compatibility|software ecosystem|framework compatibility|ai/ml frameworks)\b", step_text):
             issues.append(
                 "For AI/ML laptop research, assess GPU compute compatibility and "
                 "the relevant software ecosystem; do not compare GPUs by name alone."
@@ -563,6 +563,34 @@ def _repair_plan_quality_with_diagnostic(
             "description": description.strip(),
             "depends_on": dependencies,
         })
+
+    # Normalize a narrow, objective requirement deterministically. Small local
+    # models often satisfy this concept with inconsistent wording or omit it
+    # during repair; do not spend another LLM call on a wording-only failure.
+    ai_laptop_intent = (
+        re.search(r"\b(laptops?|notebooks?)\b", goal.casefold())
+        and re.search(
+            r"\b(ai|artificial intelligence|machine learning|deep learning|llm)\b",
+            goal.casefold(),
+        )
+    )
+    if ai_laptop_intent and not re.search(
+        r"\b(cuda|compute capability|gpu architecture|gpu acceleration|gpu compute compatibility|software ecosystem|framework compatibility|ai/ml frameworks)\b",
+        " ".join(f"{step['title']} {step['description']}" for step in clean).casefold(),
+    ):
+        target = next(
+            (step for step in clean if re.search(
+                r"\b(gpu|compare|evaluat|performance|workload|specification)\b",
+                f"{step['title']} {step['description']}", re.IGNORECASE,
+            )),
+            clean[0],
+        )
+        target["description"] = (
+            target["description"].rstrip()
+            + " Assess GPU compute compatibility, including CUDA support where applicable, "
+            "and compatibility with relevant AI/ML frameworks and software; verify these "
+            "against official documentation."
+        )
 
     remaining_issues = _plan_quality_issues(goal, clean)
     if remaining_issues:
