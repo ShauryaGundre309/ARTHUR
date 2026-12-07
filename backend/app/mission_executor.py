@@ -235,8 +235,12 @@ def _dependency_validation_error(steps: list[dict[str, Any]]) -> str | None:
             dependencies = list(range(1, position))
         if not isinstance(dependencies, list):
             return "Step dependencies must be a list of step positions."
-        if any(type(value) is not int for value in dependencies):
-            return "Step dependencies must contain integer step positions."
+        for dependency_index, value in enumerate(dependencies):
+            if type(value) is not int:
+                return (
+                    f"Step {position} dependency at index {dependency_index} "
+                    f"must be an integer step position, not {type(value).__name__}."
+                )
         if len(dependencies) != len(set(dependencies)):
             return "A step cannot depend on the same step more than once."
         invalid_positions = [
