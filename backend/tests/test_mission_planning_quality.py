@@ -356,7 +356,7 @@ def test_quality_check_requires_sources_for_research_and_comparison():
         steps,
     )
     assert any("credible sources" in issue for issue in issues)
-    assert any("justified" in issue for issue in issues)
+    assert not any("justified" in issue for issue in issues)  # Trade-offs are an accepted rationale.
 
 
 def test_quality_check_accepts_evidence_based_recommendation_plan():
