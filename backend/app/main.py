@@ -28,11 +28,14 @@ from app.execution_journal import (
     initialize_execution_journal,
     recover_interrupted_attempts,
     list_execution_attempts,
+    get_execution_attempt,
+    resolve_execution_attempt,
 )
 from app.security import (
     TOOL_POLICIES,
     get_tool_policy,
     read_recent_audit_events,
+    record_audit_event,
 )
 from app.memory import (
     initialize_database,
@@ -125,6 +128,13 @@ class MemoryRequest(BaseModel):
 
 class ApprovalDecisionRequest(BaseModel):
     decision: str = Field(pattern="^(approve|reject)$")
+
+
+class ExecutionResolutionRequest(BaseModel):
+    decision: str = Field(
+        pattern="^(confirmed_completed|confirmed_failed|retry_authorized)$"
+    )
+    note: str = Field(min_length=1, max_length=1000)
 
 
 class MissionStepInput(BaseModel):
@@ -551,6 +561,62 @@ def execution_attempts_endpoint(
         }
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.get("/execution-attempts/{attempt_id}")
+def get_execution_attempt_endpoint(attempt_id: str):
+    attempt = get_execution_attempt(attempt_id)
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="Execution attempt not found.")
+    return {"attempt": attempt}
+
+
+@app.post("/execution-attempts/{attempt_id}/resolution")
+def resolve_execution_attempt_endpoint(
+    attempt_id: str,
+    request: ExecutionResolutionRequest,
+):
+    attempt = get_execution_attempt(attempt_id)
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="Execution attempt not found.")
+
+    policy = get_tool_policy(attempt["tool_name"])
+    retry_safe = policy.get("retry_safe") is True
+
+    try:
+        resolved = resolve_execution_attempt(
+            attempt_id,
+            request.decision,
+            request.note,
+            retry_safe=retry_safe,
+        )
+        record_audit_event(
+            tool_name=attempt["tool_name"],
+            outcome=f"human_{request.decision}",
+            duration_ms=0,
+            argument_keys=attempt["argument_keys"],
+        )
+        return {
+            "attempt": resolved,
+            "mission_effect": (
+                "The linked mission step was updated. The mission remains paused "
+                "unless the decision marked it failed."
+                if attempt["mission_id"]
+                else "No mission was linked to this attempt."
+            ),
+            "retry_note": (
+                "Retry was authorized, but nothing was executed. Explicitly resume "
+                "the paused mission to create a new attempt."
+                if request.decision == "retry_authorized"
+                else None
+            ),
+        }
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @app.get("/missions/recovery")
