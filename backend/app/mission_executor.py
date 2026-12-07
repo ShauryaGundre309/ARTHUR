@@ -568,6 +568,47 @@ def _repair_plan_quality(
     return repaired_title.strip(), clean
 
 
+
+def _repair_plan_step_count(
+    goal: str,
+    title: str,
+    steps: Any,
+) -> list[dict[str, Any]] | None:
+    """Retry once when the model returns an invalid number or shape of steps."""
+    repaired = _ollama_json([
+        {
+            "role": "system",
+            "content": (
+                "Repair the mission plan's step list. Return JSON with exactly one "
+                "field: steps. Return between 1 and " + str(MAX_PLAN_STEPS) +
+                " concise, meaningful step objects. Each object must contain title, "
+                "description, and depends_on (a list of 1-based prerequisite positions). "
+                "Preserve the user's goal. Prefer 3 to 6 steps when appropriate, but "
+                "do not add filler steps. For research, include source collection and "
+                "verification. For comparisons, include a genuine comparison. For a "
+                "recommendation request, include a final evidence-based recommendation. "
+                "Do not claim work has already been performed. If a valid plan cannot "
+                "be produced, return an empty object."
+            ),
+        },
+        {
+            "role": "user",
+            "content": json.dumps(
+                {"goal": goal, "plan_title": title, "invalid_steps": steps},
+                ensure_ascii=False,
+            ),
+        },
+    ])
+    repaired_steps = repaired.get("steps")
+    if (
+        not isinstance(repaired_steps, list)
+        or not 1 <= len(repaired_steps) <= MAX_PLAN_STEPS
+        or any(not isinstance(item, dict) for item in repaired_steps)
+    ):
+        return None
+    return repaired_steps
+
+
 def plan_mission(goal: str) -> dict[str, Any]:
     """Assess, validate, and persist a plan using only current capabilities."""
     if not isinstance(goal, str) or not goal.strip():
@@ -697,9 +738,20 @@ def plan_mission(goal: str) -> dict[str, Any]:
     ):
         raise MissionExecutionError("The generated plan contains invalid assumptions.")
     if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_PLAN_STEPS:
-        raise MissionExecutionError(
-            f"The plan must contain 1 to {MAX_PLAN_STEPS} steps."
-        )
+        original_steps = steps
+        steps = _repair_plan_step_count(goal, title.strip(), original_steps)
+        if steps is None:
+            raise MissionExecutionError(
+                "The planner returned an invalid number or structure of steps, "
+                "and its one recovery attempt did not produce a valid plan. "
+                "No mission was saved."
+            )
+        planning_assumptions = [
+            "The planner returned an invalid step list; ARTHUR regenerated and "
+            "validated the step list once."
+        ]
+    else:
+        planning_assumptions = _sanitize_planning_assumptions(assumptions)
 
     clean_steps: list[dict[str, Any]] = []
     seen_steps: set[tuple[str, str]] = set()
@@ -735,7 +787,9 @@ def plan_mission(goal: str) -> dict[str, Any]:
             "depends_on": dependencies,
         })
 
-    planning_assumptions = _sanitize_planning_assumptions(assumptions)
+    planning_assumptions = _sanitize_planning_assumptions(
+        assumptions
+    ) if not planning_assumptions else planning_assumptions
 
     quality_issues = _plan_quality_issues(goal, clean_steps)
     if quality_issues:
