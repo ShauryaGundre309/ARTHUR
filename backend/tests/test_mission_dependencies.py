@@ -1,6 +1,7 @@
 """Validation and execution tests for dependency-aware mission steps."""
 
 import json
+import sqlite3
 
 import pytest
 
@@ -18,6 +19,56 @@ def dependency_database(monkeypatch, tmp_path):
     execution_journal.initialize_execution_journal()
     emergency_stop.initialize_emergency_stop()
     yield database
+
+
+def test_database_migration_preserves_existing_sequential_missions(
+    monkeypatch, tmp_path
+):
+    database = tmp_path / "legacy-missions.db"
+    monkeypatch.setattr(missions, "DB_PATH", database)
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE missions (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            goal TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE mission_steps (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mission_id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL,
+            result TEXT,
+            error TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(mission_id, position),
+            FOREIGN KEY(mission_id) REFERENCES missions(id) ON DELETE CASCADE
+        );
+        INSERT INTO missions VALUES (
+            'legacy-1', 'Legacy', 'Old mission', 'pending', 'now', 'now'
+        );
+        INSERT INTO mission_steps (
+            mission_id, position, title, description, status, created_at, updated_at
+        ) VALUES
+            ('legacy-1', 1, 'First', '', 'pending', 'now', 'now'),
+            ('legacy-1', 2, 'Second', '', 'pending', 'now', 'now'),
+            ('legacy-1', 3, 'Third', '', 'pending', 'now', 'now');
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    missions.initialize_mission_tables()
+    saved = missions.get_mission("legacy-1")
+
+    assert [step["depends_on"] for step in saved["steps"]] == [[], [1], [1, 2]]
 
 
 def test_omitted_dependencies_preserve_legacy_sequential_order(dependency_database):
