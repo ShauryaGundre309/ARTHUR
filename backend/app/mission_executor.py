@@ -1675,9 +1675,14 @@ def _verify_result(
         reason = verification.get("reason")
 
     if verdict not in {"verified", "not_verified", "uncertain"}:
+        verdict_text = verdict if isinstance(verdict, str) else ""
+        safe_diagnostic = (
+            f"verdict_type={type(verdict).__name__}, "
+            f"contains_pipe={('| ' in verdict_text or '|' in verdict_text)}"
+        )
         raise MissionExecutionError(
-            "The verifier returned an invalid verdict after one retry. "
-            "The step cannot safely be marked completed."
+            "The verifier returned an invalid verdict after one retry "
+            f"({safe_diagnostic}). The step cannot safely be marked completed."
         )
 
     if not isinstance(reason, str) or not reason.strip():
