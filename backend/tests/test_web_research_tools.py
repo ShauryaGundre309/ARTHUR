@@ -1,0 +1,102 @@
+import pytest
+import httpx
+
+from app import tools, security
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+def test_web_search_uses_advanced_search_and_returns_bounded_sources(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    captured = {}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return FakeResponse({
+            "results": [
+                {
+                    "title": "Official specifications",
+                    "url": "https://manufacturer.example/specs",
+                    "content": "Official product details",
+                }
+            ]
+        })
+
+    monkeypatch.setattr(tools.httpx, "post", fake_post)
+    result = tools.web_search("laptop GPU VRAM India")
+
+    assert captured["json"]["search_depth"] == "advanced"
+    assert captured["json"]["max_results"] == tools.MAX_SEARCH_RESULTS
+    assert result["result_count"] == 1
+    assert result["results"][0]["url"] == "https://manufacturer.example/specs"
+    assert "not independently verified" in result["note"]
+
+
+def test_web_extract_returns_source_content_and_failure_count(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    captured = {}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return FakeResponse({
+            "results": [
+                {
+                    "url": "https://manufacturer.example/specs",
+                    "raw_content": "# Specifications\nGPU memory: 8 GB",
+                }
+            ],
+            "failed_results": [{"url": "https://broken.example"}],
+        })
+
+    monkeypatch.setattr(tools.httpx, "post", fake_post)
+    result = tools.web_extract(["https://manufacturer.example/specs"])
+
+    assert captured["url"] == tools.TAVILY_EXTRACT_URL
+    assert captured["json"]["extract_depth"] == "advanced"
+    assert result["extracted_count"] == 1
+    assert result["failed_count"] == 1
+    assert "GPU memory: 8 GB" in result["results"][0]["content"]
+
+
+@pytest.mark.parametrize("url", [
+    "file:///etc/passwd",
+    "http://localhost/admin",
+    "http://127.0.0.1/internal",
+    "http://192.168.1.10/private",
+])
+def test_web_extract_rejects_non_public_or_non_http_urls(url):
+    with pytest.raises(ValueError):
+        tools.web_extract([url])
+
+
+def test_web_extract_rejects_more_than_five_urls():
+    with pytest.raises(ValueError, match="between 1 and 5"):
+        tools.web_extract([f"https://example.com/{i}" for i in range(6)])
+
+
+def test_web_extract_requires_api_key(monkeypatch):
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="TAVILY_API_KEY"):
+        tools.web_extract(["https://example.com"])
+
+
+def test_web_extract_is_registered_and_allowed():
+    assert "web_extract" in tools.TOOLS
+    assert any(item["name"] == "web_extract" for item in tools.list_tools())
+    assert security.get_tool_policy("web_extract")["permission"] == "allow"
+
+
+def test_web_extract_argument_schema_is_exact():
+    with pytest.raises(ValueError, match="exactly one argument"):
+        tools._validate_tool_arguments("web_extract", {"url": "https://example.com"})
