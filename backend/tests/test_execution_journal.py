@@ -90,3 +90,44 @@ def test_list_filters_are_validated(isolated_journal):
         execution_journal.list_execution_attempts(status="unknown")
     with pytest.raises(ValueError, match="Limit"):
         execution_journal.list_execution_attempts(limit=201)
+
+
+
+def test_existing_journal_schema_is_migrated_without_losing_rows(
+    monkeypatch, tmp_path
+):
+    import sqlite3
+
+    database = tmp_path / "legacy_journal.db"
+    monkeypatch.setattr(execution_journal, "DB_PATH", database)
+    with sqlite3.connect(database) as connection:
+        connection.execute("""
+            CREATE TABLE execution_attempts (
+                id TEXT PRIMARY KEY,
+                mission_id TEXT,
+                step_id INTEGER,
+                tool_name TEXT NOT NULL,
+                argument_keys_json TEXT NOT NULL,
+                arguments_sha256 TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                finished_at TEXT,
+                error_type TEXT,
+                interruption_reason TEXT
+            )
+        """)
+        connection.execute(
+            """INSERT INTO execution_attempts
+               (id, tool_name, argument_keys_json, arguments_sha256,
+                status, started_at)
+               VALUES ('legacy-id', 'calculator', '[]', 'hash',
+                       'interrupted', '2026-01-01T00:00:00+00:00')"""
+        )
+
+    execution_journal.initialize_execution_journal()
+
+    saved = execution_journal.get_execution_attempt("legacy-id")
+    assert saved is not None
+    assert saved["resolution"] is None
+    assert saved["resolution_note"] is None
+    assert saved["resolved_at"] is None
