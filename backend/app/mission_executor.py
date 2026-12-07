@@ -324,13 +324,13 @@ def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
         goal.casefold(),
     )
     if recommendation_intent:
-        plan_text = " ".join(
-            f"{step['title']} {step['description']}" for step in steps
+        final_step_text = (
+            f"{steps[-1]['title']} {steps[-1]['description']}"
         ).casefold()
         if not re.search(
             r"\\b(recommend|recommendation|final (?:choice|verdict)|"
             r"best (?:option|choice)|select the best|choose the best)\\b",
-            plan_text,
+            final_step_text,
         ):
             issues.append(
                 "The goal asks for a recommendation, but the plan has no explicit "
