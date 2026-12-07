@@ -210,10 +210,12 @@ def resolve_execution_attempt(
     *,
     retry_safe: bool = False,
 ) -> dict[str, Any]:
-    """Resolve an interrupted attempt and its paused mission step atomically.
+    """Resolve an interrupted attempt or a successful call stranded mid-step.
 
     Mission-linked decisions update the step in the same SQLite transaction.
     A retry authorization resets the step to pending but never executes it.
+    A successful attempt is eligible only while its linked mission step is
+    still running, which indicates a crash before step completion was saved.
     """
     allowed = {"confirmed_completed", "confirmed_failed", "retry_authorized"}
     if decision not in allowed:
