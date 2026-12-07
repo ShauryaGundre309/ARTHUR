@@ -327,4 +327,4 @@ def test_quality_check_flags_over_fragmented_plan():
     ]
     issues = mission_executor._plan_quality_issues("Research these items", steps)
     assert any("more than six steps" in issue for issue in issues)
-\n
+
