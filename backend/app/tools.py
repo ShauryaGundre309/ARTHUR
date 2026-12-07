@@ -8,7 +8,9 @@ import ast
 import operator
 import os
 import time
+from ipaddress import ip_address
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import httpx
 from dotenv import load_dotenv
@@ -47,9 +49,12 @@ MAX_ABSOLUTE_VALUE = 10**100
 MAX_EXPONENT = 100
 
 MAX_SEARCH_QUERY_LENGTH = 400
-MAX_SEARCH_RESULTS = 5
-MAX_RESULT_TEXT_LENGTH = 1200
+MAX_SEARCH_RESULTS = 8
+MAX_RESULT_TEXT_LENGTH = 1800
+MAX_EXTRACT_URLS = 5
+MAX_EXTRACT_TEXT_LENGTH = 8000
 TAVILY_URL = "https://api.tavily.com/search"
+TAVILY_EXTRACT_URL = "https://api.tavily.com/extract"
 
 
 def _evaluate_node(node: ast.AST) -> int | float:
@@ -140,7 +145,7 @@ def web_search(query: str) -> dict[str, Any]:
             },
             json={
                 "query": query,
-                "search_depth": "basic",
+                "search_depth": "advanced",
                 "max_results": MAX_SEARCH_RESULTS,
                 "include_answer": False,
                 "include_raw_content": False,
@@ -204,12 +209,117 @@ def web_search(query: str) -> dict[str, Any]:
     }
 
 
+
+def web_extract(urls: list[str]) -> dict[str, Any]:
+    """Extract readable page content from bounded public source URLs."""
+    if not isinstance(urls, list) or not 1 <= len(urls) <= MAX_EXTRACT_URLS:
+        raise ValueError(f"Provide between 1 and {MAX_EXTRACT_URLS} source URLs.")
+
+    normalized: list[str] = []
+    for value in urls:
+        if not isinstance(value, str) or len(value) > 2000:
+            raise ValueError("Each source URL must be a valid HTTP(S) URL.")
+        parsed = urlsplit(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("Only public HTTP(S) source URLs can be extracted.")
+        host = parsed.hostname.casefold()
+        if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+            raise ValueError("Local network URLs cannot be extracted.")
+        try:
+            address = ip_address(host)
+        except ValueError:
+            address = None
+        if address is not None and (
+            address.is_private or address.is_loopback or address.is_link_local
+            or address.is_reserved or address.is_unspecified
+        ):
+            raise ValueError("Private or reserved network URLs cannot be extracted.")
+        candidate = value.strip()
+        if candidate not in normalized:
+            normalized.append(candidate)
+
+    api_key = os.getenv("TAVILY_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError(
+            "Tavily is not configured. Set TAVILY_API_KEY in backend/.env "
+            "and restart the backend."
+        )
+
+    try:
+        response = httpx.post(
+            TAVILY_EXTRACT_URL,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "urls": normalized,
+                "extract_depth": "advanced",
+                "format": "markdown",
+                "include_images": False,
+            },
+            timeout=30.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+    except httpx.TimeoutException as exc:
+        raise RuntimeError("Source extraction timed out. Please try again.") from exc
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status in (401, 403):
+            message = "Tavily rejected the API key. Check TAVILY_API_KEY."
+        elif status == 429:
+            message = "Tavily rate limit or usage limit reached."
+        else:
+            message = f"Tavily extraction returned HTTP {status}."
+        raise RuntimeError(message) from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise RuntimeError(
+            "Source extraction failed due to a network or response error."
+        ) from exc
+
+    raw_results = data.get("results", [])
+    if not isinstance(raw_results, list):
+        raise RuntimeError("Tavily returned an unexpected extraction format.")
+
+    results = []
+    for item in raw_results[:MAX_EXTRACT_URLS]:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        content = item.get("raw_content") or item.get("content")
+        if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+            continue
+        if not isinstance(content, str) or not content.strip():
+            continue
+        results.append({
+            "url": url[:2000],
+            "content": content[:MAX_EXTRACT_TEXT_LENGTH],
+            "truncated": len(content) > MAX_EXTRACT_TEXT_LENGTH,
+        })
+
+    failed_results = data.get("failed_results", [])
+    failed_count = len(failed_results) if isinstance(failed_results, list) else 0
+    return {
+        "requested_count": len(normalized),
+        "extracted_count": len(results),
+        "results": results,
+        "failed_count": failed_count,
+        "note": (
+            "Extracted page text is source material, not proof that every claim is true. "
+            "Cross-check important specifications, prices, dates, and availability "
+            "against independent or official sources."
+        ),
+    }
+
+
 # Only explicitly registered tools are available.
 ToolFunction = Callable[..., dict[str, Any]]
 
 TOOLS: dict[str, ToolFunction] = {
     "calculator": calculate,
     "web_search": web_search,
+    "web_extract": web_extract,
 }
 
 
@@ -226,9 +336,18 @@ def list_tools() -> list[dict[str, str]]:
         {
             "name": "web_search",
             "description": (
-                "Search the current web for facts, recent events, technical "
-                "documentation, or research. Requires one argument: query. "
-                "Returns titles, URLs, and snippets from up to five results."
+                "Search the current web using advanced search. Requires one argument: "
+                "query. Returns up to eight result titles, URLs, and snippets. Search "
+                "results are leads, not independently verified facts."
+            ),
+        },
+        {
+            "name": "web_extract",
+            "description": (
+                "Extract readable page text from 1 to 5 public HTTP(S) source URLs. "
+                "Requires exactly one argument: urls (a list of URLs). Returns bounded "
+                "page content and extraction failures. Use after web_search to inspect "
+                "primary sources and verify claims."
             ),
         },
     ]
@@ -243,6 +362,10 @@ def _validate_tool_arguments(name: str, arguments: dict[str, Any]) -> None:
     if name == "web_search" and set(arguments) != {"query"}:
         raise ValueError(
             "Web search requires exactly one argument: query."
+        )
+    if name == "web_extract" and set(arguments) != {"urls"}:
+        raise ValueError(
+            "Web extraction requires exactly one argument: urls."
         )
 
 
