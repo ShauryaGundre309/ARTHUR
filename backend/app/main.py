@@ -16,7 +16,7 @@ from app.emergency_stop import (
     activate_emergency_stop,
     deactivate_emergency_stop,
 )
-from app.missions import pause_running_missions
+from app.missions import pause_running_missions, recover_interrupted_missions, list_missions_needing_recovery
 from app.approvals import (
     initialize_approval_tables,
     list_approval_requests,
@@ -85,6 +85,7 @@ async def startup():
     initialize_mission_tables()
     initialize_approval_tables()
     initialize_emergency_stop()
+    recover_interrupted_missions()
 
 
 class StatusResponse(BaseModel):
@@ -524,6 +525,16 @@ def create_mission_endpoint(request: MissionCreateRequest):
 
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+
+
+@app.get("/missions/recovery")
+def mission_recovery_endpoint(
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    """List paused missions with a step interrupted during execution."""
+    return {"missions": list_missions_needing_recovery(limit)}
 
 
 @app.get("/missions")
