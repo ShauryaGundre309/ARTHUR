@@ -601,3 +601,34 @@ def test_quality_repair_reports_the_exact_remaining_quality_issue(monkeypatch):
     assert failure is not None
     assert "final recommendation must be justified" in failure
 
+
+
+def test_ai_laptop_quality_repair_normalizes_omitted_gpu_software_compatibility(monkeypatch):
+    monkeypatch.setattr(mission_executor, "_ollama_json", lambda messages: {
+        "title": "Laptop Research",
+        "steps": [
+            {
+                "title": "Research current laptop options",
+                "description": "Find credible official sources and verify current prices, VRAM, cooling, and sustained performance.",
+                "depends_on": [],
+            },
+            {
+                "title": "Compare and recommend",
+                "description": "Compare the options using verified findings, criteria, and trade-offs; recommend the best option.",
+                "depends_on": [1],
+            },
+        ],
+    })
+
+    repaired, failure = mission_executor._repair_plan_quality_with_diagnostic(
+        "Research and compare laptops for AI/ML development, then recommend the best.",
+        "Initial plan",
+        [{"title": "Initial", "description": "Find laptop options."}],
+        ["Assess GPU compute compatibility and the relevant software ecosystem."],
+    )
+
+    assert failure is None
+    assert repaired is not None
+    combined = " ".join(step["description"] for step in repaired[1]).casefold()
+    assert "cuda support where applicable" in combined
+    assert "ai/ml frameworks" in combined
