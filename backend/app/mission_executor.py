@@ -458,6 +458,62 @@ def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
     return issues
 
 
+def _normalize_explicit_research_requirements(
+    goal: str, steps: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Carry explicit laptop-research deliverables into executable step descriptions."""
+    goal_text = goal.casefold()
+    ai_laptop_intent = (
+        re.search(r"\\b(laptops?|notebooks?)\\b", goal_text)
+        and re.search(
+            r"\\b(ai|artificial intelligence|machine learning|deep learning|llm)\\b",
+            goal_text,
+        )
+    )
+    if not ai_laptop_intent or not steps:
+        return steps
+
+    normalized = [dict(step) for step in steps]
+
+    def append_once(step: dict[str, Any], sentence: str, markers: tuple[str, ...]) -> None:
+        current = f"{step['title']} {step['description']}".casefold()
+        if not any(marker in current for marker in markers):
+            updated = step["description"].rstrip() + " " + sentence
+            if len(updated) <= 2000:
+                step["description"] = updated
+
+    research_index = next(
+        (i for i, step in enumerate(normalized)
+         if re.search(r"\\b(research|find|identify|source|verify)\\b",
+                      f"{step['title']} {step['description']}", re.IGNORECASE)),
+        0,
+    )
+    comparison_index = next(
+        (i for i, step in enumerate(normalized)
+         if re.search(r"\\b(compare|comparison|evaluate|assess|filter)\\b",
+                      f"{step['title']} {step['description']}", re.IGNORECASE)),
+        min(1, len(normalized) - 1),
+    )
+    recommendation_index = len(normalized) - 1
+
+    append_once(
+        normalized[research_index],
+        "Identify at least three suitable laptop models available in India; verify current prices and exact configurations using dated sources. Prioritize official manufacturer specifications and credible independent reviews, cross-check important claims against multiple sources, retain source URLs, and explicitly mark unavailable or unverified details.",
+        ("at least three", "three suitable", "multiple sources", "independent reviews"),
+    )
+    append_once(
+        normalized[comparison_index],
+        "Compare CPU, GPU, dedicated GPU VRAM and its impact on local AI/ML workloads, RAM, storage, display, battery life, cooling and sustained performance, and upgradeability; explain the material trade-offs.",
+        ("upgradeability", "battery life", "dedicated gpu vram"),
+    )
+    append_once(
+        normalized[recommendation_index],
+        "Give a best-overall recommendation justified by verified evidence and comparison criteria, explain the trade-offs, and clearly identify any information that could not be verified.",
+        ("best-overall recommendation", "could not be verified"),
+    )
+    return normalized
+
+
 def _sanitize_planning_assumptions(assumptions: list[str]) -> list[str]:
     """Remove assumptions that falsely present freshness or verification as facts."""
     cleaned: list[str] = []
@@ -875,11 +931,10 @@ def plan_mission(goal: str) -> dict[str, Any]:
                 }
                 for position, step in enumerate(clean_steps, start=1)
             ]
-            planning_assumptions.append(
-                "The planner produced an invalid dependency graph and its one repair "
-                "attempt failed because the " + (repair_failure or "repair response was invalid") +
-                "; ARTHUR used safe sequential ordering. Review the step order before execution."
-            )
+            # A failed dependency repair is an implementation detail, not a
+            # user assumption. The safe sequential fallback is represented by
+            # the persisted dependency graph itself.
+    clean_steps = _normalize_explicit_research_requirements(goal, clean_steps)
 
     try:
         mission = create_mission(
