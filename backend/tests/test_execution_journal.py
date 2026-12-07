@@ -1,6 +1,6 @@
 import pytest
 
-from app import emergency_stop, execution_journal, tools
+from app import emergency_stop, execution_journal, missions, tools
 
 
 @pytest.fixture
@@ -8,7 +8,9 @@ def isolated_journal(monkeypatch, tmp_path):
     database = tmp_path / "execution_journal.db"
     monkeypatch.setattr(execution_journal, "DB_PATH", database)
     monkeypatch.setattr(emergency_stop, "DB_PATH", database)
+    monkeypatch.setattr(missions, "DB_PATH", database)
     execution_journal.initialize_execution_journal()
+    missions.initialize_mission_tables()
     emergency_stop.initialize_emergency_stop()
     return database
 
@@ -131,3 +133,80 @@ def test_existing_journal_schema_is_migrated_without_losing_rows(
     assert saved["resolution"] is None
     assert saved["resolution_note"] is None
     assert saved["resolved_at"] is None
+
+
+def test_successful_attempt_can_be_human_authorized_for_retry_after_verification_failure(
+    isolated_journal,
+):
+    mission = missions.create_mission(
+        "Research mission",
+        "Research and verify a source",
+        [{"title": "Extract source", "description": "Extract evidence"}],
+    )
+    step_id = mission["steps"][0]["id"]
+    missions.change_mission_status(mission["id"], "running")
+    missions.change_step_status(mission["id"], step_id, "running")
+    missions.change_step_status(
+        mission["id"],
+        step_id,
+        "failed",
+        error="Step verification did not pass. Verdict: uncertain.",
+    )
+    missions.change_mission_status(mission["id"], "failed")
+
+    attempt = execution_journal.start_execution_attempt(
+        tool_name="web_extract",
+        arguments={"urls": ["https://example.com"]},
+        mission_id=mission["id"],
+        step_id=step_id,
+    )
+    execution_journal.finish_execution_attempt(attempt["id"], "succeeded")
+
+    resolved = execution_journal.resolve_execution_attempt(
+        attempt["id"],
+        "retry_authorized",
+        "The tool call succeeded, but ARTHUR could not verify the result. Retry the read-only extraction.",
+        retry_safe=True,
+    )
+
+    saved_mission = missions.get_mission(mission["id"])
+    assert resolved["resolution"] == "retry_authorized"
+    assert saved_mission["status"] == "paused"
+    assert saved_mission["steps"][0]["status"] == "pending"
+    assert saved_mission["steps"][0]["result"] is None
+    assert saved_mission["steps"][0]["error"] is None
+
+
+def test_verification_retry_requires_retry_safe_policy(isolated_journal):
+    mission = missions.create_mission(
+        "Unsafe retry",
+        "Do not retry without policy permission",
+        [{"title": "Action", "description": "Action"}],
+    )
+    step_id = mission["steps"][0]["id"]
+    missions.change_mission_status(mission["id"], "running")
+    missions.change_step_status(mission["id"], step_id, "running")
+    missions.change_step_status(
+        mission["id"], step_id, "failed", error="Verification failed."
+    )
+    missions.change_mission_status(mission["id"], "failed")
+
+    attempt = execution_journal.start_execution_attempt(
+        tool_name="some_non_retry_safe_tool",
+        arguments={"value": "private"},
+        mission_id=mission["id"],
+        step_id=step_id,
+    )
+    execution_journal.finish_execution_attempt(attempt["id"], "succeeded")
+
+    with pytest.raises(PermissionError, match="safe to retry"):
+        execution_journal.resolve_execution_attempt(
+            attempt["id"],
+            "retry_authorized",
+            "Human requested retry.",
+            retry_safe=False,
+        )
+
+    saved_mission = missions.get_mission(mission["id"])
+    assert saved_mission["status"] == "failed"
+    assert saved_mission["steps"][0]["status"] == "failed"
