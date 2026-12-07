@@ -103,11 +103,24 @@ missions.DB_PATH = database
 approvals.DB_PATH = database
 emergency_stop.DB_PATH = database
 execution_journal.DB_PATH = database
+
+# Capture durable in-flight records before invoking the actual app startup hook.
+missions.initialize_mission_tables()
+execution_journal.initialize_execution_journal()
+started_before = len(
+    execution_journal.list_execution_attempts(status="started", limit=10)
+)
+running_before = [
+    item["id"] for item in missions.list_missions() if item["status"] == "running"
+]
+
 asyncio.run(main.startup())
 
-# The real FastAPI startup hook must perform both recovery operations.
-recovered_attempts = 1
-recovered_missions = [item["id"] for item in missions.list_missions_needing_recovery()]
+# Startup should have converted every started attempt and running mission.
+recovered_attempts = started_before
+recovered_missions = [
+    item["id"] for item in missions.list_missions_needing_recovery()
+]
 
 attempts = execution_journal.list_execution_attempts(
     status="interrupted", limit=10
