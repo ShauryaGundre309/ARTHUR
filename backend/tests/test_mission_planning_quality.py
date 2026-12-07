@@ -359,6 +359,91 @@ def test_quality_check_requires_sources_for_research_and_comparison():
     assert not any("justified" in issue for issue in issues)  # Trade-offs are an accepted rationale.
 
 
+def test_ai_ml_laptop_quality_check_requires_workload_relevant_gpu_criteria():
+    steps = [
+        {
+            "title": "Research current laptop models",
+            "description": "Use credible sources and record dated prices and specifications.",
+        },
+        {
+            "title": "Compare performance and value",
+            "description": "Compare CPU, RAM, storage, battery life, and display quality.",
+        },
+        {
+            "title": "Recommend the best laptop",
+            "description": "Recommend the best option using verified findings and explain trade-offs.",
+        },
+    ]
+    issues = mission_executor._plan_quality_issues(
+        "Research and compare the best laptops for AI and machine learning development.",
+        steps,
+    )
+    assert any("VRAM" in issue for issue in issues)
+    assert any("GPU compute compatibility" in issue for issue in issues)
+    assert any("sustained performance" in issue for issue in issues)
+
+
+def test_ai_ml_laptop_quality_check_flags_unrequested_hardware_model_numbers():
+    steps = [
+        {
+            "title": "Research current specifications",
+            "description": (
+                "Compare Intel Core i7-13700H laptops with NVIDIA GeForce GTX 1660 "
+                "and RTX 3070 GPUs, including 16 GB and 32 GB RAM options. "
+                "Verify dated prices using credible sources."
+            ),
+        },
+        {
+            "title": "Compare performance",
+            "description": (
+                "Compare performance, GPU VRAM, CUDA compatibility, cooling, "
+                "and sustained workloads."
+            ),
+        },
+        {
+            "title": "Recommend the best laptop",
+            "description": (
+                "Recommend the best option using verified findings and explain trade-offs."
+            ),
+        },
+    ]
+    issues = mission_executor._plan_quality_issues(
+        "Research and compare the best laptops for AI and machine learning development.",
+        steps,
+    )
+    assert any("model numbers" in issue for issue in issues)
+
+
+def test_ai_ml_laptop_quality_check_accepts_relevant_non_anchored_plan():
+    steps = [
+        {
+            "title": "Research current laptop configurations",
+            "description": (
+                "Use manufacturer and credible independent sources. Record dated "
+                "prices, exact configurations, GPU VRAM, and available RAM and storage."
+            ),
+        },
+        {
+            "title": "Evaluate AI/ML workload suitability",
+            "description": (
+                "Assess CUDA and GPU compute compatibility, model-size limits from "
+                "VRAM, sustained performance, cooling, and thermal throttling."
+            ),
+        },
+        {
+            "title": "Compare value and recommend",
+            "description": (
+                "Compare performance, portability, battery life, and value. Recommend "
+                "the best option using verified findings and explain trade-offs."
+            ),
+        },
+    ]
+    assert mission_executor._plan_quality_issues(
+        "Research and compare the best laptops for AI and machine learning development.",
+        steps,
+    ) == []
+
+
 def test_quality_check_accepts_evidence_based_recommendation_plan():
     steps = [
         {
