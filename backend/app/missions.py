@@ -3,6 +3,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
@@ -62,6 +63,7 @@ def initialize_mission_tables():
                 position INTEGER NOT NULL,
                 title TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
+                dependencies_json TEXT NOT NULL DEFAULT '[]',
                 status TEXT NOT NULL DEFAULT 'pending'
                     CHECK(status IN (
                         'pending', 'running', 'completed',
@@ -76,6 +78,37 @@ def initialize_mission_tables():
                     REFERENCES missions(id) ON DELETE CASCADE
             )
         """)
+
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(mission_steps)")
+        }
+        if "dependencies_json" not in columns:
+            connection.execute(
+                "ALTER TABLE mission_steps ADD COLUMN dependencies_json TEXT NOT NULL DEFAULT '[]'"
+            )
+            # Preserve the old executor's strict positional ordering for all
+            # missions created before dependency-aware planning existed.
+            mission_rows = connection.execute(
+                "SELECT DISTINCT mission_id FROM mission_steps"
+            ).fetchall()
+            for mission_row in mission_rows:
+                step_rows = connection.execute(
+                    "SELECT position FROM mission_steps WHERE mission_id = ? ORDER BY position",
+                    (mission_row["mission_id"],),
+                ).fetchall()
+                for step_row in step_rows:
+                    position = step_row["position"]
+                    dependencies = list(range(1, position))
+                    connection.execute(
+                        """UPDATE mission_steps SET dependencies_json = ?
+                           WHERE mission_id = ? AND position = ?""",
+                        (
+                            json.dumps(dependencies),
+                            mission_row["mission_id"],
+                            position,
+                        ),
+                    )
 
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_missions_updated
@@ -104,7 +137,7 @@ def _get_mission(connection, mission_id):
     mission = dict(row)
 
     steps = connection.execute(
-        """SELECT id, position, title, description, status,
+        """SELECT id, position, title, description, dependencies_json, status,
                   result, error, created_at, updated_at
            FROM mission_steps
            WHERE mission_id = ?
@@ -112,7 +145,15 @@ def _get_mission(connection, mission_id):
         (mission_id,),
     ).fetchall()
 
-    mission["steps"] = [dict(step) for step in steps]
+    mission["steps"] = []
+    for row in steps:
+        step = dict(row)
+        raw_dependencies = step.pop("dependencies_json", "[]")
+        try:
+            step["depends_on"] = json.loads(raw_dependencies or "[]")
+        except (TypeError, ValueError):
+            raise ValueError("A saved mission step has invalid dependency data.")
+        mission["steps"].append(step)
     return mission
 
 
@@ -133,13 +174,15 @@ def create_mission(title, goal, steps):
         raise ValueError("A mission can contain at most 50 steps.")
 
     cleaned_steps = []
+    dependency_lists = []
 
-    for item in steps:
+    for position, item in enumerate(steps, start=1):
         if not isinstance(item, dict):
             raise ValueError("Each step must be an object.")
 
         step_title = str(item.get("title", "")).strip()
         description = str(item.get("description", "")).strip()
+        dependencies = item.get("depends_on")
 
         if not step_title:
             raise ValueError("Every step must have a title.")
@@ -147,7 +190,40 @@ def create_mission(title, goal, steps):
         if len(step_title) > 200 or len(description) > 2000:
             raise ValueError("A step title or description is too long.")
 
+        # Omitted dependencies retain the legacy sequential behaviour.
+        if dependencies is None:
+            dependencies = list(range(1, position))
+        if not isinstance(dependencies, list):
+            raise ValueError("Step dependencies must be a list of step positions.")
+        if any(type(value) is not int for value in dependencies):
+            raise ValueError("Step dependencies must contain integer step positions.")
+        if len(dependencies) != len(set(dependencies)):
+            raise ValueError("A step cannot depend on the same step more than once.")
+        if any(value < 1 or value > len(steps) for value in dependencies):
+            raise ValueError("A step dependency references a missing step position.")
+        if position in dependencies:
+            raise ValueError("A step cannot depend on itself.")
+
         cleaned_steps.append((step_title, description))
+        dependency_lists.append(dependencies)
+
+    # A depth-first traversal rejects cycles before anything is persisted.
+    visiting = set()
+    visited = set()
+
+    def visit(position):
+        if position in visiting:
+            raise ValueError("Mission step dependencies contain a cycle.")
+        if position in visited:
+            return
+        visiting.add(position)
+        for dependency in dependency_lists[position - 1]:
+            visit(dependency)
+        visiting.remove(position)
+        visited.add(position)
+
+    for position in range(1, len(steps) + 1):
+        visit(position)
 
     mission_id = str(uuid4())
     now = _now()
@@ -165,14 +241,15 @@ def create_mission(title, goal, steps):
         ):
             connection.execute(
                 """INSERT INTO mission_steps
-                   (mission_id, position, title, description,
+                   (mission_id, position, title, description, dependencies_json,
                     status, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'pending', ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)""",
                 (
                     mission_id,
                     position,
                     step_title,
                     description,
+                    json.dumps(dependency_lists[position - 1]),
                     now,
                     now,
                 ),
@@ -340,17 +417,23 @@ def change_step_status(
             )
 
         if new_status == "running":
-            earlier_incomplete = connection.execute(
-                """SELECT COUNT(*) AS count FROM mission_steps
-                   WHERE mission_id = ? AND position < ?
-                     AND status != 'completed'""",
-                (mission_id, step["position"]),
-            ).fetchone()["count"]
-
-            if earlier_incomplete:
-                raise ValueError(
-                    "Complete earlier steps before starting this step."
-                )
+            dependencies = json.loads(step["dependencies_json"] or "[]")
+            if dependencies:
+                placeholders = ",".join("?" for _ in dependencies)
+                dependency_rows = connection.execute(
+                    f"""SELECT position, status FROM mission_steps
+                        WHERE mission_id = ? AND position IN ({placeholders})""",
+                    (mission_id, *dependencies),
+                ).fetchall()
+                completed_positions = {
+                    row["position"]
+                    for row in dependency_rows
+                    if row["status"] == "completed"
+                }
+                if completed_positions != set(dependencies):
+                    raise ValueError(
+                        "Complete every dependency before starting this step."
+                    )
 
         now = _now()
 
