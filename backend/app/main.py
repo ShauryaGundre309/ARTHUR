@@ -10,6 +10,13 @@ from pydantic import BaseModel, Field
 
 from app.agent import run_agent
 from app.auth import require_api_key
+from app.emergency_stop import (
+    initialize_emergency_stop,
+    get_emergency_stop_status,
+    activate_emergency_stop,
+    deactivate_emergency_stop,
+)
+from app.missions import pause_running_missions
 from app.approvals import (
     initialize_approval_tables,
     list_approval_requests,
@@ -77,6 +84,7 @@ async def startup():
     initialize_database()
     initialize_mission_tables()
     initialize_approval_tables()
+    initialize_emergency_stop()
 
 
 class StatusResponse(BaseModel):
@@ -152,6 +160,26 @@ async def health():
         "status": "healthy",
         "service": "arthur-backend",
     }
+
+@app.get("/emergency-stop")
+def emergency_stop_status_endpoint():
+    """Return the persistent global execution-stop state."""
+    return get_emergency_stop_status()
+
+
+@app.post("/emergency-stop")
+def activate_emergency_stop_endpoint():
+    """Block new tool execution and pause missions currently marked running."""
+    status = activate_emergency_stop()
+    paused_count = pause_running_missions()
+    return {**status, "paused_missions": paused_count}
+
+
+@app.delete("/emergency-stop")
+def deactivate_emergency_stop_endpoint():
+    """Release the stop. Paused missions require an explicit resume request."""
+    return deactivate_emergency_stop()
+
 
 @app.get("/security/tools")
 async def security_tools():
