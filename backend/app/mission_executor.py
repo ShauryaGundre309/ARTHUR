@@ -299,7 +299,18 @@ def _repair_plan_dependencies(
 
     repaired: list[dict[str, Any]] = []
     for original, item in zip(steps, repaired_steps):
-        if not isinstance(item, dict) or set(item) != {"depends_on"}:
+        # Some models repeat the original step fields even when asked to return
+        # only dependencies. Accept those known fields, but never let the repair
+        # change step wording or introduce unrelated data.
+        if (
+            not isinstance(item, dict)
+            or "depends_on" not in item
+            or set(item) - {"depends_on", "title", "description"}
+        ):
+            return None
+        if "title" in item and item["title"] != original["title"]:
+            return None
+        if "description" in item and item["description"] != original["description"]:
             return None
         repaired.append({
             "title": original["title"],
