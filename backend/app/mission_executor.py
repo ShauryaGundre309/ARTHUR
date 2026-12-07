@@ -477,7 +477,7 @@ def _normalize_explicit_research_requirements(
 
     def append_once(step: dict[str, Any], sentence: str, markers: tuple[str, ...]) -> None:
         current = f"{step['title']} {step['description']}".casefold()
-        if not any(marker in current for marker in markers):
+        if not all(marker in current for marker in markers):
             updated = step["description"].rstrip() + " " + sentence
             if len(updated) <= 2000:
                 step["description"] = updated
