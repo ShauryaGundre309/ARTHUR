@@ -149,7 +149,11 @@ class MissionStepInput(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=2000)
     # 1-based positions of prerequisite steps; omitted means legacy sequential order.
-    depends_on: list[StrictInt] | None = Field(default=None, max_length=50)
+    depends_on: list[StrictInt] | None = Field(
+        default=None,
+        max_length=50,
+        description="1-based positions of prerequisite steps; omitted preserves sequential order.",
+    )
 
 
 class MissionCreateRequest(BaseModel):
