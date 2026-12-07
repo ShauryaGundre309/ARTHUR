@@ -57,9 +57,27 @@ def initialize_execution_journal() -> None:
                 started_at TEXT NOT NULL,
                 finished_at TEXT,
                 error_type TEXT,
-                interruption_reason TEXT
+                interruption_reason TEXT,
+                resolution TEXT,
+                resolution_note TEXT,
+                resolved_at TEXT
             )
         """)
+        columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(execution_attempts)"
+            ).fetchall()
+        }
+        for column, definition in (
+            ("resolution", "TEXT"),
+            ("resolution_note", "TEXT"),
+            ("resolved_at", "TEXT"),
+        ):
+            if column not in columns:
+                connection.execute(
+                    f"ALTER TABLE execution_attempts ADD COLUMN {column} {definition}"
+                )
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_execution_attempts_started
             ON execution_attempts(status, started_at)
@@ -83,6 +101,9 @@ def _public_record(row: sqlite3.Row) -> dict[str, Any]:
         "finished_at": row["finished_at"],
         "error_type": row["error_type"],
         "interruption_reason": row["interruption_reason"],
+        "resolution": row["resolution"],
+        "resolution_note": row["resolution_note"],
+        "resolved_at": row["resolved_at"],
     }
 
 
@@ -171,6 +192,122 @@ def recover_interrupted_attempts() -> int:
             (_now(),),
         )
         return cursor.rowcount
+
+
+def get_execution_attempt(attempt_id: str) -> dict[str, Any] | None:
+    """Fetch one attempt by its opaque identifier."""
+    with _connection() as connection:
+        row = connection.execute(
+            "SELECT * FROM execution_attempts WHERE id = ?", (attempt_id,)
+        ).fetchone()
+    return _public_record(row) if row else None
+
+
+def resolve_execution_attempt(
+    attempt_id: str,
+    decision: str,
+    note: str,
+    *,
+    retry_safe: bool = False,
+) -> dict[str, Any]:
+    """Resolve an interrupted attempt and its paused mission step atomically.
+
+    Mission-linked decisions update the step in the same SQLite transaction.
+    A retry authorization resets the step to pending but never executes it.
+    """
+    allowed = {"confirmed_completed", "confirmed_failed", "retry_authorized"}
+    if decision not in allowed:
+        raise ValueError("Invalid execution resolution decision.")
+    if not isinstance(note, str) or not note.strip():
+        raise ValueError("A non-empty human resolution note is required.")
+    note = note.strip()[:1000]
+    if decision == "retry_authorized" and retry_safe is not True:
+        raise PermissionError("This tool is not explicitly classified as safe to retry.")
+
+    with _connection() as connection:
+        row = connection.execute(
+            "SELECT * FROM execution_attempts WHERE id = ?", (attempt_id,)
+        ).fetchone()
+        if row is None:
+            raise LookupError("Execution attempt not found.")
+        if row["status"] != "interrupted":
+            raise ValueError("Only interrupted attempts can be resolved.")
+        if row["resolution"] is not None:
+            raise ValueError("This interrupted attempt has already been resolved.")
+
+        mission_id = row["mission_id"]
+        step_id = row["step_id"]
+        if mission_id is not None:
+            if step_id is None:
+                raise ValueError("Mission-linked attempt is missing its step ID.")
+            mission = connection.execute(
+                "SELECT status FROM missions WHERE id = ?", (mission_id,)
+            ).fetchone()
+            if mission is None:
+                raise LookupError("Linked mission not found.")
+            if mission["status"] != "paused":
+                raise ValueError("Linked mission must be paused before resolution.")
+            step = connection.execute(
+                """SELECT status FROM mission_steps
+                   WHERE id = ? AND mission_id = ?""",
+                (step_id, mission_id),
+            ).fetchone()
+            if step is None:
+                raise LookupError("Linked mission step not found.")
+            if step["status"] != "running":
+                raise ValueError("Linked mission step is no longer awaiting recovery.")
+
+            now = _now()
+            if decision == "confirmed_completed":
+                connection.execute(
+                    """UPDATE mission_steps
+                       SET status = 'completed', result = ?, error = NULL,
+                           updated_at = ? WHERE id = ? AND mission_id = ?""",
+                    (
+                        json.dumps(
+                            {"resolution": "human_confirmed_completed", "note": note},
+                            ensure_ascii=False,
+                        ),
+                        now, step_id, mission_id,
+                    ),
+                )
+            elif decision == "confirmed_failed":
+                connection.execute(
+                    """UPDATE mission_steps
+                       SET status = 'failed', result = NULL, error = ?,
+                           updated_at = ? WHERE id = ? AND mission_id = ?""",
+                    (note, now, step_id, mission_id),
+                )
+                connection.execute(
+                    """UPDATE missions SET status = 'failed', updated_at = ?
+                       WHERE id = ? AND status = 'paused'""",
+                    (now, mission_id),
+                )
+            else:
+                connection.execute(
+                    """UPDATE mission_steps
+                       SET status = 'pending', result = NULL, error = NULL,
+                           updated_at = ? WHERE id = ? AND mission_id = ?""",
+                    (now, step_id, mission_id),
+                )
+            connection.execute(
+                "UPDATE missions SET updated_at = ? WHERE id = ?",
+                (now, mission_id),
+            )
+
+        now = _now()
+        cursor = connection.execute(
+            """UPDATE execution_attempts
+               SET resolution = ?, resolution_note = ?, resolved_at = ?
+               WHERE id = ? AND status = 'interrupted' AND resolution IS NULL""",
+            (decision, note, now, attempt_id),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("This interrupted attempt has already been resolved.")
+        saved = connection.execute(
+            "SELECT * FROM execution_attempts WHERE id = ?", (attempt_id,)
+        ).fetchone()
+    return _public_record(saved)
 
 
 def list_execution_attempts(
