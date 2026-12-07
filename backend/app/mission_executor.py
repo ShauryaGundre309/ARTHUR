@@ -239,8 +239,14 @@ def _dependency_validation_error(steps: list[dict[str, Any]]) -> str | None:
             return "Step dependencies must contain integer step positions."
         if len(dependencies) != len(set(dependencies)):
             return "A step cannot depend on the same step more than once."
-        if any(value < 1 or value > count for value in dependencies):
-            return "A step dependency references a missing step position."
+        invalid_positions = [
+            value for value in dependencies if value < 1 or value > count
+        ]
+        if invalid_positions:
+            return (
+                f"Step {position} references missing step position(s) "
+                f"{invalid_positions}; valid positions are 1 through {count}."
+            )
         if position in dependencies:
             return "A step cannot depend on itself."
         dependency_lists.append(dependencies)
@@ -278,7 +284,7 @@ def _repair_plan_dependencies_with_diagnostic(
                 "Repair only the dependency graph. Return JSON with exactly one field: "
                 "steps. It must contain the same number and order of steps as supplied; "
                 "each item must contain depends_on, a list of valid 1-based step "
-                "positions. You may repeat the unchanged title and description fields. "
+                "positions from 1 through " + str(len(steps)) + ". Never use zero, a position greater than " + str(len(steps)) + ", or the current step own position. You may repeat the unchanged title and description fields. "
                 "Preserve step order and wording. Use [] for independent steps. Add only "
                 "genuine prerequisites; do not chain independent research tasks. The graph "
                 "must be acyclic and contain no self-dependencies, duplicates, booleans, "
