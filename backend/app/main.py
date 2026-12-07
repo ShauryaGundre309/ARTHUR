@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from app.agent import run_agent
 from app.auth import require_api_key
@@ -149,7 +149,7 @@ class MissionStepInput(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=2000)
     # 1-based positions of prerequisite steps; omitted means legacy sequential order.
-    depends_on: list[int] | None = Field(default=None, max_length=50)
+    depends_on: list[StrictInt] | None = Field(default=None, max_length=50)
 
 
 class MissionCreateRequest(BaseModel):
