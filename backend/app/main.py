@@ -55,6 +55,7 @@ from app.missions import (
     get_mission,
     change_mission_status,
     change_step_status,
+    cancel_mission,
 )
 from app.mission_executor import (
     MissionExecutionError,
@@ -703,19 +704,23 @@ def update_mission_status_endpoint(
     mission_id: str,
     request: MissionStatusRequest,
 ):
+    """Allow safe cancellation only; execution states are internally managed."""
+    if request.status != "cancelled":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Mission status is managed by the execution lifecycle. "
+                "Use the execute endpoint to resume, and recovery resolution "
+                "to record interrupted outcomes. Only cancellation is accepted here."
+            ),
+        )
     try:
-        mission = change_mission_status(mission_id, request.status)
-
+        mission = cancel_mission(mission_id)
         if mission is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Mission not found.",
-            )
-
+            raise HTTPException(status_code=404, detail="Mission not found.")
         return {"mission": mission}
-
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @app.patch("/missions/{mission_id}/steps/{step_id}")
@@ -724,22 +729,16 @@ def update_mission_step_endpoint(
     step_id: int,
     request: StepStatusRequest,
 ):
-    try:
-        mission = change_step_status(
-            mission_id,
-            step_id,
-            request.status,
-            result=request.result,
-            error=request.error,
-        )
-
-        if mission is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Mission or step not found.",
-            )
-
-        return {"mission": mission}
-
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+    """Prevent clients from bypassing executor verification and recovery."""
+    mission = get_mission(mission_id)
+    if mission is None:
+        raise HTTPException(status_code=404, detail="Mission not found.")
+    if not any(step["id"] == step_id for step in mission["steps"]):
+        raise HTTPException(status_code=404, detail="Mission step not found.")
+    raise HTTPException(
+        status_code=409,
+        detail=(
+            "Mission steps cannot be manually changed through this endpoint. "
+            "The executor and human recovery workflow own step transitions."
+        ),
+    )
