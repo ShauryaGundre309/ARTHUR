@@ -29,6 +29,7 @@ from app.missions import (
     change_mission_status,
 
     change_step_status,
+    claim_mission_for_execution,
 
     create_mission,
 
@@ -1154,7 +1155,11 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
             "This mission contains a failed step and cannot currently resume."
         )
 
-    change_mission_status(mission_id, "running")
+    # Claim with a SQLite write lock so concurrent API requests cannot
+    # both start executing the same pending/paused mission.
+    claimed = claim_mission_for_execution(mission_id)
+    if claimed is None:
+        raise LookupError("Mission no longer exists.")
 
     for original_step in mission["steps"]:
         mission = get_mission(mission_id)
