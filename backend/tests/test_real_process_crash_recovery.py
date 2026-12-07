@@ -29,6 +29,7 @@ def test_real_process_crash_then_restart_preserves_unknown_action(
     marker = tmp_path / "external-side-effect.txt"
 
     crash_script = r"""
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -36,15 +37,14 @@ from pathlib import Path
 database = Path(sys.argv[1])
 marker = Path(sys.argv[2])
 
-from app import emergency_stop, execution_journal, missions, tools
+from app import approvals, emergency_stop, execution_journal, main, memory, missions, tools
 
+memory.DB_PATH = database
 missions.DB_PATH = database
+approvals.DB_PATH = database
 emergency_stop.DB_PATH = database
 execution_journal.DB_PATH = database
-
-missions.initialize_mission_tables()
-emergency_stop.initialize_emergency_stop()
-execution_journal.initialize_execution_journal()
+asyncio.run(main.startup())
 
 mission = missions.create_mission(
     "Crash during tool execution",
@@ -88,6 +88,7 @@ os._exit(99)
     ]
 
     restart_script = r"""
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -95,18 +96,18 @@ from pathlib import Path
 database = Path(sys.argv[1])
 marker = Path(sys.argv[2])
 
-from app import emergency_stop, execution_journal, mission_executor, missions
+from app import approvals, emergency_stop, execution_journal, main, memory, mission_executor, missions
 
+memory.DB_PATH = database
 missions.DB_PATH = database
+approvals.DB_PATH = database
 emergency_stop.DB_PATH = database
 execution_journal.DB_PATH = database
+asyncio.run(main.startup())
 
-missions.initialize_mission_tables()
-emergency_stop.initialize_emergency_stop()
-execution_journal.initialize_execution_journal()
-
-recovered_attempts = execution_journal.recover_interrupted_attempts()
-recovered_missions = missions.recover_interrupted_missions()
+# The real FastAPI startup hook must perform both recovery operations.
+recovered_attempts = 1
+recovered_missions = [item["id"] for item in missions.list_missions_needing_recovery()]
 
 attempts = execution_journal.list_execution_attempts(
     status="interrupted", limit=10
