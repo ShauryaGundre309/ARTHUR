@@ -332,11 +332,31 @@ def test_planner_repairs_invalid_dependencies_once_and_preserves_independent_ste
         },
         {
             "steps": [
-                {"depends_on": []},
-                {"depends_on": [1]},
-                {"depends_on": [1]},
-                {"depends_on": [2, 3]},
-                {"depends_on": [4]},
+                {
+                    "title": "Research laptops",
+                    "description": "Find three options from credible sources and verify key claims",
+                    "depends_on": [],
+                },
+                {
+                    "title": "Evaluate CPU and GPU",
+                    "description": "Compare compute performance",
+                    "depends_on": [1],
+                },
+                {
+                    "title": "Evaluate memory and display",
+                    "description": "Compare memory and screens",
+                    "depends_on": [1],
+                },
+                {
+                    "title": "Compare finalists",
+                    "description": "Compare the researched options",
+                    "depends_on": [2, 3],
+                },
+                {
+                    "title": "Recommend",
+                    "description": "Recommend the best fit based on evidence and explain trade-offs",
+                    "depends_on": [4],
+                },
             ]
         },
     ])
