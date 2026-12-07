@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-TOOL_POLICIES: dict[str, dict[str, str]] = {
+TOOL_POLICIES: dict[str, dict[str, Any]] = {
     "calculator": {
         "risk": "low",
         "permission": "allow",
