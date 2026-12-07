@@ -1239,7 +1239,9 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                     "arguments": resume_approval["arguments"],
                 }
                 approved_result = execute_approved_tool(
-                    resume_approval["approval_request_id"]
+                    resume_approval["approval_request_id"],
+                    mission_id=mission_id,
+                    step_id=step["id"],
                 )
                 tool_result = approved_result["tool_result"]
                 ensure_execution_allowed()
@@ -1254,6 +1256,8 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                     action["tool"],
                     action["arguments"],
                     execution_mode="mission",
+                    mission_id=mission_id,
+                    step_id=step["id"],
                 )
 
                 ensure_execution_allowed()
