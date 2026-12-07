@@ -287,7 +287,7 @@ def plan_mission(goal: str) -> dict[str, Any]:
             f"The plan must contain 1 to {MAX_PLAN_STEPS} steps."
         )
 
-    clean_steps: list[dict[str, str]] = []
+    clean_steps: list[dict[str, Any]] = []
     seen_steps: set[tuple[str, str]] = set()
     for item in steps:
         if not isinstance(item, dict):
