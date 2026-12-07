@@ -208,3 +208,123 @@ def test_file_capability_preflight_respects_registered_file_tool(
     assert error.value.code == "clarification_required"
     assert error.value.details == ["Which folders should be included?"]
     assert missions.list_missions() == []
+
+
+def test_recommendation_plan_without_final_recommendation_is_repaired(
+    isolated_missions, monkeypatch
+):
+    responses = iter([
+        {
+            "title": "Laptop Research",
+            "steps": [
+                {
+                    "title": "Research candidate laptops",
+                    "description": "Find three current models within the stated budget.",
+                    "depends_on": [],
+                },
+                {
+                    "title": "Compare specifications",
+                    "description": "Compare CPU, GPU, RAM, storage, display, thermals, "
+                    "upgradeability, and value for the stated workloads.",
+                    "depends_on": [1],
+                },
+            ],
+        }
+    ])
+    calls = []
+
+    def fake_ollama(messages):
+        calls.append(messages)
+        if len(calls) == 1:
+            return {
+                "status": "ready",
+                "title": "Laptop Research",
+                "assumptions": [],
+                "clarifying_questions": [],
+                "unsupported_capabilities": [],
+                "steps": [
+                    {
+                        "title": "Research candidate laptops",
+                        "description": "Find three current models within the stated budget.",
+                        "depends_on": [],
+                    },
+                    {
+                        "title": "Compare specifications",
+                        "description": "Compare CPU, GPU, RAM, storage, display, thermals, "
+                        "upgradeability, and value for the stated workloads.",
+                        "depends_on": [1],
+                    },
+                ],
+            }
+        return next(responses)
+
+    monkeypatch.setattr(mission_executor, "_ollama_json", fake_ollama)
+    goal = (
+        "Research three laptops under ₹1,00,000 for AI/ML, programming, gaming, "
+        "and college productivity. Compare their specifications and recommend the best."
+    )
+    mission = mission_executor.plan_mission(goal)
+
+    assert len(calls) == 2
+    assert len(mission["steps"]) == 3
+    assert "recommend" in (
+        mission["steps"][-1]["title"] + " " + mission["steps"][-1]["description"]
+    ).casefold()
+    assert any("refined" in item for item in mission["planning_assumptions"])
+
+
+def test_quality_repair_failure_does_not_save_incomplete_recommendation_plan(
+    isolated_missions, monkeypatch
+):
+    calls = 0
+
+    def fake_ollama(messages):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {
+                "status": "ready",
+                "title": "Laptop Research",
+                "assumptions": [],
+                "steps": [
+                    {
+                        "title": "Compare laptops",
+                        "description": "Compare the available models.",
+                        "depends_on": [],
+                    }
+                ],
+            }
+        return {}
+
+    monkeypatch.setattr(mission_executor, "_ollama_json", fake_ollama)
+    goal = "Compare three laptops and recommend the best one."
+
+    with pytest.raises(
+        mission_executor.MissionExecutionError, match="quality-repair attempt"
+    ):
+        mission_executor.plan_mission(goal)
+
+    assert calls == 2
+    assert missions.list_missions() == []
+
+
+def test_quality_check_does_not_require_recommendation_for_plain_research():
+    steps = [
+        {
+            "title": "Research the topic",
+            "description": "Gather current sources and summarize the findings.",
+        }
+    ]
+    assert mission_executor._plan_quality_issues(
+        "Research the history of computing", steps
+    ) == []
+
+
+def test_quality_check_flags_over_fragmented_plan():
+    steps = [
+        {"title": f"Research item {number}", "description": "Gather evidence."}
+        for number in range(1, 8)
+    ]
+    issues = mission_executor._plan_quality_issues("Research these items", steps)
+    assert any("more than six steps" in issue for issue in issues)
+\n
