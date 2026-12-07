@@ -1092,7 +1092,7 @@ def _verify_result(
 
 
 def execute_mission(mission_id: str) -> dict[str, Any]:
-    """Execute a mission sequentially and verify each step's evidence."""
+    """Execute ready steps in dependency order and verify each result."""
     mission = get_mission(mission_id)
 
     if mission is None:
@@ -1150,10 +1150,12 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
             if set(item.get("depends_on", [])).issubset(completed_positions)
         ]
         if not ready_steps:
-            raise MissionExecutionError(
-                "No pending mission step is ready. Check the dependency graph "
-                "and saved step states; execution was stopped safely."
+            message = (
+                "No pending mission step is ready. The saved dependency graph "
+                "or step states are inconsistent; the mission was failed safely."
             )
+            change_mission_status(mission_id, "failed")
+            raise MissionExecutionError(message)
 
         # Deterministic scheduling: execute the lowest-position ready step.
         # A later-position prerequisite can therefore run before its dependent.
