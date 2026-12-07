@@ -58,6 +58,7 @@ from app.missions import (
 )
 from app.mission_executor import (
     MissionExecutionError,
+    MissionPlanningError,
     plan_mission,
     execute_mission,
 )
@@ -658,6 +659,17 @@ def plan_mission_endpoint(request: MissionPlanRequest):
 
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+    except MissionPlanningError as exc:
+        status_code = 409 if exc.code == "clarification_required" else 422
+        raise HTTPException(
+            status_code=status_code,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+                "details": exc.details,
+            },
+        )
 
     except MissionExecutionError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
