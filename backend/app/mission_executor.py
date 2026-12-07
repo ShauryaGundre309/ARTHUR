@@ -310,18 +310,53 @@ def _repair_plan_dependencies(
 
 
 def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
-    """Return deterministic quality issues for comparison and recommendation plans."""
+    """Apply domain-independent structural and evidence checks to a mission plan."""
     issues: list[str] = []
     if len(steps) > 6:
         issues.append(
-            "The plan has more than six steps. Consolidate related research criteria "
-            "and avoid one step per specification."
+            "The plan has more than six steps. Consolidate related work and avoid "
+            "splitting one deliverable into many small steps."
+        )
+
+    goal_text = goal.casefold()
+    step_text = " ".join(
+        f"{step.get('title', '')} {step.get('description', '')}"
+        for step in steps
+    ).casefold()
+
+    research_intent = re.search(
+        r"\b(research|compare|comparison|evaluate|evaluation|assess|analysis|"
+        r"analy[sz]e|review|investigate|recommend|recommendation)\b",
+        goal_text,
+    )
+    evidence_terms = re.search(
+        r"\b(source|sources|citations?|references?|urls?|official|primary source|"
+        r"cross[- ]check|evidence|verify|verified|corroborat)\b",
+        step_text,
+    )
+    if research_intent and not evidence_terms:
+        issues.append(
+            "Research or comparison work must identify credible sources and explain "
+            "how important claims will be verified; do not rely on unsupported model knowledge."
+        )
+
+    comparison_intent = re.search(
+        r"\b(compare|comparison|versus|\bvs\b|rank|ranking|trade[- ]?offs?)\b",
+        goal_text,
+    )
+    if comparison_intent and not re.search(
+        r"\b(compare|comparison|evaluate|assess|rank|trade[- ]?offs?|pros and cons)\b",
+        step_text,
+    ):
+        issues.append(
+            "The goal asks for a comparison, but the plan has no explicit comparative "
+            "evaluation of the requested options or criteria."
         )
 
     recommendation_intent = re.search(
         r"\b(recommend(?:ation)?|best|which (?:one|option|laptop)|"
         r"what should i (?:buy|choose)|choose the best|select the best)\b",
-        goal.casefold(),
+        goal_text,
     )
     if recommendation_intent:
         final_step_text = (
@@ -336,7 +371,39 @@ def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
                 "The goal asks for a recommendation, but the plan has no explicit "
                 "final recommendation step."
             )
+        if not re.search(
+            r"\b(evidence|findings|verified|sources?|criteria|trade[- ]?offs?|"
+            r"pros and cons|reasons?|rationale|why)\b",
+            final_step_text,
+        ):
+            issues.append(
+                "The final recommendation must be justified using the gathered "
+                "evidence, comparison criteria, or explicit trade-offs."
+            )
     return issues
+
+
+def _sanitize_planning_assumptions(assumptions: list[str]) -> list[str]:
+    """Remove assumptions that falsely present freshness or verification as facts."""
+    cleaned: list[str] = []
+    unsupported_freshness_claim = re.compile(
+        r"\b(?:prices?|specifications?|data|information)\s+"
+        r"(?:are|is)\s+(?:up[ -]?to[ -]?date|current|verified)\b",
+        re.IGNORECASE,
+    )
+    removed_claim = False
+    for item in assumptions[:10]:
+        value = item.strip()[:500]
+        if unsupported_freshness_claim.search(value):
+            removed_claim = True
+            continue
+        cleaned.append(value)
+    if removed_claim:
+        cleaned.append(
+            "Current prices and specifications must be verified against dated sources "
+            "during research; they are not presumed current."
+        )
+    return cleaned
 
 
 def _repair_plan_quality(
@@ -580,9 +647,7 @@ def plan_mission(goal: str) -> dict[str, Any]:
             "depends_on": dependencies,
         })
 
-    planning_assumptions = [
-        item.strip()[:500] for item in assumptions[:10]
-    ]
+    planning_assumptions = _sanitize_planning_assumptions(assumptions)
 
     quality_issues = _plan_quality_issues(goal, clean_steps)
     if quality_issues:
