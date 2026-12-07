@@ -69,7 +69,9 @@ def test_unavailable_capability_is_rejected_without_saving(
         mission_executor.plan_mission("Edit a file on my laptop")
 
     assert error.value.code == "unsupported_goal"
-    assert "Directly edit files on my laptop" in error.value.details
+    assert error.value.details == [
+        "local file-system access and file management"
+    ]
     assert missions.list_missions() == []
 
 
