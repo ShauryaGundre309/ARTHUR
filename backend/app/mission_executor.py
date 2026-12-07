@@ -180,6 +180,51 @@ def _ollama_json(messages: list[dict[str, str]]) -> dict[str, Any]:
 
 
 
+def _detect_unavailable_capabilities(
+    goal: str, available_tools: list[dict[str, str]]
+) -> list[str]:
+    """Detect explicit local-computer actions unsupported by registered tools.
+
+    This is a conservative preflight for high-confidence capability domains.
+    Web search is not treated as local file, desktop, or shell access.
+    """
+    tool_text = " ".join(
+        f"{item.get('name', '')} {item.get('description', '')}"
+        for item in available_tools
+    ).casefold()
+    text = goal.casefold()
+    missing: list[str] = []
+
+    requirements = [
+        (
+            "local file-system access and file management",
+            re.compile(
+                r"\b(file explorer|files? on (?:my|the) (?:computer|laptop|pc)|"
+                r"folders? on (?:my|the) (?:computer|laptop|pc)|"
+                r"duplicate files?|organize (?:my )?files?|"
+                r"delete (?:my )?files?|move (?:my )?files?|"
+                r"rename (?:my )?files?|inspect every file)\b"
+            ),
+            ("file system", "filesystem", "local file", "file management", "file explorer"),
+        ),
+        (
+            "desktop or graphical user-interface control",
+            re.compile(r"\b(control|operate|open|click|interact with) (?:my )?(?:laptop )?(?:desktop|screen|window|application|app)\b"),
+            ("desktop control", "gui automation", "screen control", "computer use"),
+        ),
+        (
+            "local shell or terminal execution",
+            re.compile(r"\b(run|execute) (?:a )?(?:shell command|terminal command|command on my (?:computer|laptop)|script on my (?:computer|laptop))\b"),
+            ("shell", "terminal", "command execution", "local command"),
+        ),
+    ]
+
+    for label, pattern, support_terms in requirements:
+        if pattern.search(text) and not any(term in tool_text for term in support_terms):
+            missing.append(label)
+    return missing
+
+
 def _dependency_validation_error(steps: list[dict[str, Any]]) -> str | None:
     """Validate a dependency graph without persisting a mission."""
     count = len(steps)
@@ -273,6 +318,17 @@ def plan_mission(goal: str) -> dict[str, Any]:
         raise ValueError("Mission goal cannot exceed 4000 characters.")
 
     tools = list_tools()
+
+    # Capability preflight runs before model classification. A clarification
+    # request cannot make an unavailable computer capability executable.
+    missing_capabilities = _detect_unavailable_capabilities(goal, tools)
+    if missing_capabilities:
+        raise MissionPlanningError(
+            "unsupported_goal",
+            "The requested mission requires capabilities ARTHUR does not currently have.",
+            missing_capabilities,
+        )
+
     plan = _ollama_json([
         {
             "role": "system",
