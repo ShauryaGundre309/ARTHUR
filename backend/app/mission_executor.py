@@ -737,6 +737,7 @@ def plan_mission(goal: str) -> dict[str, Any]:
         not isinstance(item, str) or not item.strip() for item in assumptions
     ):
         raise MissionExecutionError("The generated plan contains invalid assumptions.")
+    planning_assumptions = _sanitize_planning_assumptions(assumptions)
     if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_PLAN_STEPS:
         original_steps = steps
         steps = _repair_plan_step_count(goal, title.strip(), original_steps)
@@ -746,12 +747,10 @@ def plan_mission(goal: str) -> dict[str, Any]:
                 "and its one recovery attempt did not produce a valid plan. "
                 "No mission was saved."
             )
-        planning_assumptions = [
+        planning_assumptions.append(
             "The planner returned an invalid step list; ARTHUR regenerated and "
             "validated the step list once."
-        ]
-    else:
-        planning_assumptions = _sanitize_planning_assumptions(assumptions)
+        )
 
     clean_steps: list[dict[str, Any]] = []
     seen_steps: set[tuple[str, str]] = set()
@@ -786,10 +785,6 @@ def plan_mission(goal: str) -> dict[str, Any]:
             "description": description,
             "depends_on": dependencies,
         })
-
-    planning_assumptions = _sanitize_planning_assumptions(
-        assumptions
-    ) if not planning_assumptions else planning_assumptions
 
     quality_issues = _plan_quality_issues(goal, clean_steps)
     if quality_issues:
