@@ -53,8 +53,6 @@ from app.missions import (
     create_mission,
     list_missions,
     get_mission,
-    change_mission_status,
-    change_step_status,
     cancel_mission,
 )
 from app.mission_executor import (
