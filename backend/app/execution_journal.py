@@ -230,13 +230,21 @@ def resolve_execution_attempt(
         ).fetchone()
         if row is None:
             raise LookupError("Execution attempt not found.")
-        if row["status"] != "interrupted":
-            raise ValueError("Only interrupted attempts can be resolved.")
-        if row["resolution"] is not None:
-            raise ValueError("This interrupted attempt has already been resolved.")
-
         mission_id = row["mission_id"]
         step_id = row["step_id"]
+        eligible_statuses = {"interrupted"}
+        # A tool may have returned successfully immediately before a process
+        # crash, while its mission step is still marked running. That is a
+        # recovery boundary too: tool success is not proof of goal completion.
+        if mission_id is not None and step_id is not None:
+            eligible_statuses.add("succeeded")
+        if row["status"] not in eligible_statuses:
+            raise ValueError(
+                "Only interrupted attempts, or successful attempts still "
+                "attached to an interrupted mission step, can be resolved."
+            )
+        if row["resolution"] is not None:
+            raise ValueError("This execution attempt has already been resolved.")
         if mission_id is not None:
             if step_id is None:
                 raise ValueError("Mission-linked attempt is missing its step ID.")
@@ -299,7 +307,8 @@ def resolve_execution_attempt(
         cursor = connection.execute(
             """UPDATE execution_attempts
                SET resolution = ?, resolution_note = ?, resolved_at = ?
-               WHERE id = ? AND status = 'interrupted' AND resolution IS NULL""",
+               WHERE id = ? AND status IN ('interrupted', 'succeeded')
+                 AND resolution IS NULL""",
             (decision, note, now, attempt_id),
         )
         if cursor.rowcount != 1:
