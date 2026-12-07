@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from app import emergency_stop, execution_journal, mission_executor, missions, security, tools
+from app import emergency_stop, execution_journal, mission_executor, missions, tools
 
 
 @pytest.fixture
@@ -244,6 +244,31 @@ def test_failed_prerequisite_prevents_dependent_step_execution(
     assert execution_order == ["Prerequisite"]
     assert result["mission"]["steps"][0]["status"] == "pending"
     assert result["mission"]["steps"][1]["status"] == "failed"
+
+
+def test_planner_rejects_cyclic_dependencies_without_saving(
+    dependency_database, monkeypatch
+):
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda _messages: {
+            "status": "ready",
+            "title": "Cyclic plan",
+            "assumptions": [],
+            "clarifying_questions": [],
+            "unsupported_capabilities": [],
+            "steps": [
+                {"title": "A", "description": "", "depends_on": [2]},
+                {"title": "B", "description": "", "depends_on": [1]},
+            ],
+        },
+    )
+
+    with pytest.raises(mission_executor.MissionExecutionError, match="cycle"):
+        mission_executor.plan_mission("Do A and B")
+
+    assert missions.list_missions() == []
 
 
 def test_planner_persists_explicit_step_dependencies(dependency_database, monkeypatch):
