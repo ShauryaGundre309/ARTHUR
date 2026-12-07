@@ -387,8 +387,11 @@ def _sanitize_planning_assumptions(assumptions: list[str]) -> list[str]:
     """Remove assumptions that falsely present freshness or verification as facts."""
     cleaned: list[str] = []
     unsupported_freshness_claim = re.compile(
-        r"\b(?:prices?|specifications?|data|information)\s+"
-        r"(?:are|is)\s+(?:up[ -]?to[ -]?date|current|verified)\b",
+        r"\b(?:current|up[ -]?to[ -]?date|verified)\b.*"
+        r"\b(?:prices?|specifications?|data|information)\b.*"
+        r"\b(?:are|is|remain)\b.*\b(?:up[ -]?to[ -]?date|current|verified)\b"
+        r"|\b(?:prices?|specifications?|data|information)\b.*"
+        r"\b(?:are|is|remain)\b.*\b(?:up[ -]?to[ -]?date|current|verified)\b",
         re.IGNORECASE,
     )
     removed_claim = False
