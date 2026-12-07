@@ -590,13 +590,18 @@ def resolve_execution_attempt_endpoint(
             request.note,
             retry_safe=retry_safe,
         )
-        record_audit_event(
-            tool_name=attempt["tool_name"],
-            outcome=f"human_{request.decision}",
-            duration_ms=0,
-            argument_keys=attempt["argument_keys"],
-        )
+        audit_recorded = True
+        try:
+            record_audit_event(
+                tool_name=attempt["tool_name"],
+                outcome=f"human_{request.decision}",
+                duration_ms=0,
+                argument_keys=attempt["argument_keys"],
+            )
+        except OSError:
+            audit_recorded = False
         return {
+            "audit_recorded": audit_recorded,
             "attempt": resolved,
             "mission_effect": (
                 "The linked mission step was updated. The mission remains paused "
