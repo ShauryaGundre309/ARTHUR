@@ -219,7 +219,7 @@ def test_recommendation_plan_without_final_recommendation_is_repaired(
             "steps": [
                 {
                     "title": "Research candidate laptops",
-                    "description": "Find three current models within the stated budget.",
+                    "description": "Find three current models within the stated budget using credible manufacturer and retailer sources; record source URLs and dated specifications and prices.",
                     "depends_on": [],
                 },
                 {
@@ -230,7 +230,7 @@ def test_recommendation_plan_without_final_recommendation_is_repaired(
                 },
                 {
                     "title": "Final recommendation",
-                    "description": "Recommend the best laptop and explain the trade-offs.",
+                    "description": "Recommend the best laptop using verified findings and comparison criteria; explain the trade-offs and reasons.",
                     "depends_on": [2],
                 },
             ],
@@ -250,7 +250,7 @@ def test_recommendation_plan_without_final_recommendation_is_repaired(
                 "steps": [
                     {
                         "title": "Research candidate laptops",
-                        "description": "Find three current models within the stated budget.",
+                        "description": "Find three current models within the stated budget using credible manufacturer and retailer sources; record source URLs and dated specifications and prices.",
                         "depends_on": [],
                     },
                     {
@@ -333,3 +333,58 @@ def test_quality_check_flags_over_fragmented_plan():
     issues = mission_executor._plan_quality_issues("Research these items", steps)
     assert any("more than six steps" in issue for issue in issues)
 
+
+
+
+def test_quality_check_requires_sources_for_research_and_comparison():
+    steps = [
+        {
+            "title": "Research candidate options",
+            "description": "Find three options within the budget.",
+        },
+        {
+            "title": "Compare options",
+            "description": "Compare their features and value.",
+        },
+        {
+            "title": "Recommend the best",
+            "description": "Recommend the best option and explain the trade-offs.",
+        },
+    ]
+    issues = mission_executor._plan_quality_issues(
+        "Research and compare three options, then recommend the best.",
+        steps,
+    )
+    assert any("credible sources" in issue for issue in issues)
+    assert any("justified" in issue for issue in issues)
+
+
+def test_quality_check_accepts_evidence_based_recommendation_plan():
+    steps = [
+        {
+            "title": "Research candidate options",
+            "description": "Find three options using credible official sources; record URLs and verify key claims.",
+        },
+        {
+            "title": "Compare options",
+            "description": "Compare features, costs, and suitability using the gathered evidence.",
+        },
+        {
+            "title": "Recommend the best",
+            "description": "Recommend the best option based on verified findings and criteria; explain trade-offs and reasons.",
+        },
+    ]
+    assert mission_executor._plan_quality_issues(
+        "Research and compare three options, then recommend the best.",
+        steps,
+    ) == []
+
+
+def test_unverified_freshness_assumption_is_replaced_with_verification_requirement():
+    result = mission_executor._sanitize_planning_assumptions([
+        "Current market prices and specifications are up-to-date.",
+        "The user has a budget of ₹1,00,000.",
+    ])
+    assert "Current market prices and specifications are up-to-date." not in result
+    assert "The user has a budget of ₹1,00,000." in result
+    assert any("not presumed current" in item for item in result)
