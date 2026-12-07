@@ -464,9 +464,9 @@ def _normalize_explicit_research_requirements(
     """Carry explicit laptop-research deliverables into executable step descriptions."""
     goal_text = goal.casefold()
     ai_laptop_intent = (
-        re.search(r"\b(laptops?|notebooks?)\\b", goal_text)
+        re.search(r"\b(laptops?|notebooks?)\b", goal_text)
         and re.search(
-            r"\b(ai|artificial intelligence|machine learning|deep learning|llm)\\b",
+            r"\b(ai|artificial intelligence|machine learning|deep learning|llm)\b",
             goal_text,
         )
     )
@@ -484,13 +484,13 @@ def _normalize_explicit_research_requirements(
 
     research_index = next(
         (i for i, step in enumerate(normalized)
-         if re.search(r"\b(research|find|identify|source|verify)\\b",
+         if re.search(r"\b(research|find|identify|source|verify)\b",
                       f"{step['title']} {step['description']}", re.IGNORECASE)),
         0,
     )
     comparison_index = next(
         (i for i, step in enumerate(normalized)
-         if re.search(r"\b(compare|comparison|evaluate|assess|filter)\\b",
+         if re.search(r"\b(compare|comparison|evaluate|assess|filter)\b",
                       f"{step['title']} {step['description']}", re.IGNORECASE)),
         min(1, len(normalized) - 1),
     )
