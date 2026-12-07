@@ -333,13 +333,15 @@ def plan_mission(goal: str) -> dict[str, Any]:
         # A small local model can invent dependency positions or produce a
         # cyclic graph. Never persist that graph. Fall back to a conservative
         # sequential plan, which is always valid and preserves every step.
+        # Missing or malformed positions can be safely normalized to
+        # sequential order. Cycles are different: silently rewriting them
+        # would conceal a contradictory plan, so reject them explicitly.
         dependency_errors = (
             "references a missing step position",
             "dependencies must be a list of step positions",
             "integer step positions",
             "same step more than once",
             "cannot depend on itself",
-            "contain a cycle",
         )
         if not any(message in str(exc) for message in dependency_errors):
             raise MissionExecutionError(
