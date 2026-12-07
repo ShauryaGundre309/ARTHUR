@@ -251,8 +251,10 @@ def _run_registered_tool(
     arguments: dict[str, Any],
     *,
     approved: bool = False,
+    mission_id: str | None = None,
+    step_id: int | None = None,
 ) -> dict[str, Any]:
-    """Run a registered tool after the caller has enforced its permission."""
+    """Run a registered tool and persist its execution attempt."""
     policy = get_tool_policy(name)
     permission = policy["permission"]
 
@@ -263,14 +265,37 @@ def _run_registered_tool(
     if permission not in {"allow", "approval_required"}:
         raise PermissionError(f"Tool '{name}' has an invalid permission policy.")
 
-    try:
-        with execution_guard():
-            return TOOLS[name](**arguments)
-    except TypeError as exc:
-        raise ValueError("Invalid tool arguments.") from exc
+    with execution_guard():
+        from app.execution_journal import start_execution_attempt, finish_execution_attempt
+
+        attempt = start_execution_attempt(
+            tool_name=name,
+            arguments=arguments,
+            mission_id=mission_id,
+            step_id=step_id,
+        )
+        try:
+            result = TOOLS[name](**arguments)
+        except TypeError as exc:
+            finish_execution_attempt(
+                attempt["id"], "failed", error_type=type(exc).__name__
+            )
+            raise ValueError("Invalid tool arguments.") from exc
+        except Exception as exc:
+            finish_execution_attempt(
+                attempt["id"], "failed", error_type=type(exc).__name__
+            )
+            raise
+        finish_execution_attempt(attempt["id"], "succeeded")
+        return result
 
 
-def _execute_approved_tool_under_guard(request_id: str) -> dict[str, Any]:
+def _execute_approved_tool_under_guard(
+    request_id: str,
+    *,
+    mission_id: str | None = None,
+    step_id: int | None = None,
+) -> dict[str, Any]:
     """Consume and execute the exact immutable call stored in an approved request."""
     # Do not consume an approval while the global stop is active.
     ensure_execution_allowed()
@@ -300,7 +325,10 @@ def _execute_approved_tool_under_guard(request_id: str) -> dict[str, Any]:
 
     started = time.monotonic()
     try:
-        result = _run_registered_tool(name, arguments, approved=True)
+        result = _run_registered_tool(
+            name, arguments, approved=True,
+            mission_id=mission_id, step_id=step_id,
+        )
         record_audit_event(
             tool_name=name,
             outcome="success",
@@ -325,10 +353,17 @@ def _execute_approved_tool_under_guard(request_id: str) -> dict[str, Any]:
             pass
         raise
 
-def execute_approved_tool(request_id: str) -> dict[str, Any]:
+def execute_approved_tool(
+    request_id: str,
+    *,
+    mission_id: str | None = None,
+    step_id: int | None = None,
+) -> dict[str, Any]:
     """Serialize approval consumption and execution against emergency stop."""
     with execution_guard():
-        return _execute_approved_tool_under_guard(request_id)
+        return _execute_approved_tool_under_guard(
+            request_id, mission_id=mission_id, step_id=step_id
+        )
 
 
 
@@ -337,6 +372,8 @@ def execute_tool(
     arguments: dict[str, Any],
     *,
     execution_mode: str = "direct",
+    mission_id: str | None = None,
+    step_id: int | None = None,
 ) -> dict[str, Any]:
     """Execute an allowed tool or create a persistent approval request.
 
@@ -376,7 +413,9 @@ def execute_tool(
         if permission != "allow":
             check_tool_permission(name)
 
-        result = _run_registered_tool(name, arguments)
+        result = _run_registered_tool(
+            name, arguments, mission_id=mission_id, step_id=step_id
+        )
         try:
             record_audit_event(
                 tool_name=name,
