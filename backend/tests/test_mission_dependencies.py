@@ -312,6 +312,61 @@ def test_planner_falls_back_to_sequential_order_for_missing_dependency_position(
     )
 
 
+def test_planner_repairs_invalid_dependencies_once_and_preserves_independent_steps(
+    dependency_database, monkeypatch
+):
+    responses = iter([
+        {
+            "status": "ready",
+            "title": "Laptop research",
+            "assumptions": [],
+            "clarifying_questions": [],
+            "unsupported_capabilities": [],
+            "steps": [
+                {"title": "Research laptops", "description": "Find three options", "depends_on": [5]},
+                {"title": "Evaluate CPU and GPU", "description": "Compare compute performance", "depends_on": [1, 9]},
+                {"title": "Evaluate memory and display", "description": "Compare memory and screens", "depends_on": [1, 9]},
+                {"title": "Compare finalists", "description": "Compare the researched options", "depends_on": [1, 2, 3]},
+                {"title": "Recommend", "description": "Choose the best fit", "depends_on": [4]},
+            ],
+        },
+        {
+            "steps": [
+                {"depends_on": []},
+                {"depends_on": [1]},
+                {"depends_on": [1]},
+                {"depends_on": [2, 3]},
+                {"depends_on": [4]},
+            ]
+        },
+    ])
+    calls = []
+
+    def fake_ollama(messages):
+        calls.append(messages)
+        return next(responses)
+
+    monkeypatch.setattr(mission_executor, "_ollama_json", fake_ollama)
+    mission = mission_executor.plan_mission("Research and compare laptops")
+
+    assert len(calls) == 2
+    assert [step["title"] for step in mission["steps"]] == [
+        "Research laptops",
+        "Evaluate CPU and GPU",
+        "Evaluate memory and display",
+        "Compare finalists",
+        "Recommend",
+    ]
+    assert [step["depends_on"] for step in mission["steps"]] == [
+        [],
+        [1],
+        [1],
+        [2, 3],
+        [4],
+    ]
+    assert any("repaired the dependencies" in item for item in mission["planning_assumptions"])
+
+
 def test_planner_persists_explicit_step_dependencies(dependency_database, monkeypatch):
     monkeypatch.setattr(
         mission_executor,
