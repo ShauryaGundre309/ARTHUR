@@ -387,6 +387,74 @@ def test_planner_repairs_invalid_dependencies_once_and_preserves_independent_ste
     assert any("repaired the dependencies" in item for item in mission["planning_assumptions"])
 
 
+
+@pytest.mark.parametrize(
+    "repair_response, expected_reason",
+    [
+        ({}, "did not contain a steps list"),
+        ({"steps": []}, "different number of steps"),
+        ({"steps": [{"title": "A"}]}, "omitted depends_on"),
+        (
+            {"steps": [{"depends_on": [], "unexpected": "value"}]},
+            "contained unexpected fields",
+        ),
+        (
+            {"steps": [{"title": "Changed", "depends_on": []}]},
+            "changed the title",
+        ),
+        (
+            {"steps": [{"depends_on": [True]}]},
+            "repaired graph remained invalid",
+        ),
+    ],
+)
+def test_dependency_repair_reports_specific_safe_failure_reason(
+    monkeypatch, repair_response, expected_reason
+):
+    monkeypatch.setattr(
+        mission_executor, "_ollama_json", lambda _messages: repair_response
+    )
+    steps = [{"title": "A", "description": "Original step", "depends_on": [2]}]
+
+    repaired, failure_reason = (
+        mission_executor._repair_plan_dependencies_with_diagnostic(
+            steps, "A references a missing step."
+        )
+    )
+
+    assert repaired is None
+    assert expected_reason in failure_reason
+
+
+def test_dependency_repair_accepts_valid_dependencies_and_preserves_original_text(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda _messages: {
+            "steps": [
+                {
+                    "title": "A",
+                    "description": "Original step",
+                    "depends_on": [],
+                }
+            ]
+        },
+    )
+    original = [{"title": "A", "description": "Original step", "depends_on": [2]}]
+
+    repaired, failure_reason = (
+        mission_executor._repair_plan_dependencies_with_diagnostic(
+            original, "A references a missing step."
+        )
+    )
+
+    assert failure_reason is None
+    assert repaired == [
+        {"title": "A", "description": "Original step", "depends_on": []}
+    ]
+
 def test_planner_persists_explicit_step_dependencies(dependency_database, monkeypatch):
     monkeypatch.setattr(
         mission_executor,
