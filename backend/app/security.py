@@ -18,18 +18,20 @@ TOOL_POLICIES: dict[str, dict[str, str]] = {
         "risk": "low",
         "permission": "allow",
         "description": "Local arithmetic; no external side effects.",
+        "retry_safe": True,
     },
     "web_search": {
         "risk": "low",
         "permission": "allow",
         "description": "External read-only search request.",
+        "retry_safe": True,
     },
 }
 
 _AUDIT_LOCK = threading.Lock()
 
 
-def get_tool_policy(tool_name: str) -> dict[str, str]:
+def get_tool_policy(tool_name: str) -> dict[str, Any]:
     """Return a copy of a tool's policy. Unknown tools are denied."""
     policy = TOOL_POLICIES.get(tool_name)
     if policy is None:
