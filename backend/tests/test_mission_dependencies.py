@@ -271,6 +271,47 @@ def test_planner_rejects_cyclic_dependencies_without_saving(
     assert missions.list_missions() == []
 
 
+def test_planner_falls_back_to_sequential_order_for_missing_dependency_position(
+    dependency_database, monkeypatch
+):
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda _messages: {
+            "status": "ready",
+            "title": "Laptop research",
+            "assumptions": [],
+            "clarifying_questions": [],
+            "unsupported_capabilities": [],
+            "steps": [
+                {
+                    "title": "Research laptops",
+                    "description": "Collect three laptop options",
+                    "depends_on": [4],
+                },
+                {
+                    "title": "Compare laptops",
+                    "description": "Compare the collected options",
+                    "depends_on": [1, 7],
+                },
+                {
+                    "title": "Recommend a laptop",
+                    "description": "Choose the strongest option",
+                    "depends_on": [2],
+                },
+            ],
+        },
+    )
+
+    mission = mission_executor.plan_mission("Research and compare laptops")
+
+    assert [step["depends_on"] for step in mission["steps"]] == [[], [1], [1, 2]]
+    assert any(
+        "invalid dependency graph" in item
+        for item in mission["planning_assumptions"]
+    )
+
+
 def test_planner_persists_explicit_step_dependencies(dependency_database, monkeypatch):
     monkeypatch.setattr(
         mission_executor,
