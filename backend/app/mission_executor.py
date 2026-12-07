@@ -329,7 +329,7 @@ def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
         ).casefold()
         if not re.search(
             r"\b(recommend|recommendation|final (?:choice|verdict)|"
-            r"best (?:option|choice)|select the best|choose the best)\\b",
+            r"best (?:option|choice)|select the best|choose the best)\b",
             final_step_text,
         ):
             issues.append(
