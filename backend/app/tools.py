@@ -154,6 +154,8 @@ def web_search(query: str) -> dict[str, Any]:
         )
         response.raise_for_status()
         data = response.json()
+        if not isinstance(data, dict):
+            raise RuntimeError("Tavily returned an unexpected search response.")
 
     except httpx.TimeoutException as exc:
         raise RuntimeError("Web search timed out. Please try again.") from exc
@@ -262,6 +264,8 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
         )
         response.raise_for_status()
         data = response.json()
+        if not isinstance(data, dict):
+            raise RuntimeError("Tavily returned an unexpected extraction response.")
     except httpx.TimeoutException as exc:
         raise RuntimeError("Source extraction timed out. Please try again.") from exc
     except httpx.HTTPStatusError as exc:
