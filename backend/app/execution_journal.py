@@ -94,6 +94,7 @@ def start_execution_attempt(
     step_id: int | None = None,
 ) -> dict[str, Any]:
     """Persist a started marker before invoking a tool."""
+    initialize_execution_journal()
     if not isinstance(tool_name, str) or not tool_name.strip():
         raise ValueError("A valid tool name is required.")
     if not isinstance(arguments, dict):
