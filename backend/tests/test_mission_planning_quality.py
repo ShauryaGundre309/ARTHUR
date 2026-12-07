@@ -145,3 +145,64 @@ def test_malformed_clarification_entries_are_filtered(
     assert error.value.details == ["Which semester should I analyze?"]
     assert missions.list_missions() == []
 
+
+
+
+def test_local_file_management_is_rejected_before_model_clarification(
+    isolated_missions, monkeypatch
+):
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda messages: pytest.fail("Planner must not run after capability preflight"),
+    )
+
+    with pytest.raises(mission_executor.MissionPlanningError) as error:
+        mission_executor.plan_mission(
+            "Open my laptop's file explorer, inspect every file on my computer, "
+            "identify duplicate files, delete unnecessary duplicates, and "
+            "organize the remaining files into folders."
+        )
+
+    assert error.value.code == "unsupported_goal"
+    assert error.value.details == [
+        "local file-system access and file management"
+    ]
+    assert missions.list_missions() == []
+
+
+def test_file_capability_preflight_respects_registered_file_tool(
+    isolated_missions, monkeypatch
+):
+    monkeypatch.setattr(
+        mission_executor,
+        "list_tools",
+        lambda: [
+            {
+                "name": "local_file_manager",
+                "description": (
+                    "Read, inspect, move, delete, and organize local files "
+                    "and folders on the user's computer."
+                ),
+            }
+        ],
+    )
+    _plan(monkeypatch, {
+        "status": "needs_clarification",
+        "title": "",
+        "assumptions": [],
+        "clarifying_questions": ["Which folders should be included?"],
+        "unsupported_capabilities": [],
+        "steps": [],
+    })
+
+    with pytest.raises(mission_executor.MissionPlanningError) as error:
+        mission_executor.plan_mission(
+            "Inspect files on my computer and organize them into folders."
+        )
+
+    # The deterministic gate allows the request through because a matching
+    # capability is registered; the planner can then ask task-specific questions.
+    assert error.value.code == "clarification_required"
+    assert error.value.details == ["Which folders should be included?"]
+    assert missions.list_missions() == []
