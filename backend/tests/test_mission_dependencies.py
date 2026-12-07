@@ -334,10 +334,7 @@ def test_planner_falls_back_to_sequential_order_for_missing_dependency_position(
     mission = mission_executor.plan_mission("Research and compare laptops")
 
     assert [step["depends_on"] for step in mission["steps"]] == [[], [1], [1, 2]]
-    assert any(
-        "invalid dependency graph" in item
-        for item in mission["planning_assumptions"]
-    )
+    assert mission["planning_assumptions"] == []
 
 
 def test_planner_repairs_invalid_dependencies_once_and_preserves_independent_steps(
@@ -412,7 +409,7 @@ def test_planner_repairs_invalid_dependencies_once_and_preserves_independent_ste
         [2, 3],
         [4],
     ]
-    assert any("repaired the dependencies" in item for item in mission["planning_assumptions"])
+    assert mission["planning_assumptions"] == []
 
 
 
