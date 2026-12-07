@@ -484,37 +484,38 @@ def _sanitize_planning_assumptions(assumptions: list[str]) -> list[str]:
     return cleaned
 
 
-def _repair_plan_quality(
+def _repair_plan_quality_with_diagnostic(
     goal: str,
     title: str,
     steps: list[dict[str, Any]],
     issues: list[str],
-) -> tuple[str, list[dict[str, Any]]] | None:
-    """Ask the model once to improve plan structure without changing the goal."""
+) -> tuple[tuple[str, list[dict[str, Any]]] | None, str | None]:
+    """Repair plan quality once and retain a safe explanation if validation fails."""
     repaired = _ollama_json([
         {
             "role": "system",
             "content": (
                 "Improve the supplied mission plan. Return one JSON object with exactly "
-                "these fields: title and steps. Each step must contain title, description, "
-                "and depends_on. Preserve the user's goal and available tool limits. "
-                "Address every listed quality issue. Prefer 3 to 6 meaningful steps; "
-                "combine related research criteria instead of creating one step per spec. "
-                "For research goals, include credible source collection and verification "
-                "of important claims. For current prices or specifications, use dated sources "
-                "and mark unverified details as unknown. For comparison or recommendation goals, "
-                "include a final step that uses gathered evidence and criteria to justify the "
-                "recommendation and explain material trade-offs. "
-                "Do not invent technical minimums, arbitrary thresholds, obsolete technologies, "
-                "specific component model numbers, or requirements the user did not request. "
-                "For AI/ML laptop research, explicitly evaluate GPU VRAM, GPU compute/software "
-                "compatibility, RAM, storage, sustained performance, cooling, and workload fit. "
-                "Compare actual current configurations rather than assuming old example GPUs or "
-                "fixed CPU/RAM tiers. Evaluate criteria relevant to the stated use cases; mark "
-                "unavailable evidence as unknown rather than guessing. "
-                "Use only genuine dependencies and keep the graph acyclic. Do not claim any "
-                "research or action has already happened. If safe repair is not possible, "
-                "return an empty object."
+                "these fields: title and steps. Each step must contain title and description. "
+                "Include depends_on as a list of 1-based prerequisite positions when possible. "
+                "If depends_on is omitted, ARTHUR will apply the existing sequential-order "
+                "default. Preserve the user's goal and available tool limits. Address every "
+                "listed quality issue. Prefer 3 to 6 meaningful steps; combine related "
+                "research criteria instead of creating one step per spec. For research goals, "
+                "include credible source collection and verification of important claims. "
+                "For current prices or specifications, use dated sources and mark unverified "
+                "details as unknown. For comparison or recommendation goals, include a final "
+                "step that uses gathered evidence and criteria to justify the recommendation "
+                "and explain material trade-offs. Do not invent technical minimums, arbitrary "
+                "thresholds, obsolete technologies, specific component model numbers, or "
+                "requirements the user did not request. For AI/ML laptop research, explicitly "
+                "evaluate GPU VRAM, GPU compute/software compatibility, RAM, storage, sustained "
+                "performance, cooling, and workload fit. Compare actual current configurations "
+                "rather than assuming old example GPUs or fixed CPU/RAM tiers. Evaluate criteria "
+                "relevant to the stated use cases; mark unavailable evidence as unknown rather "
+                "than guessing. Use only genuine dependencies and keep the graph acyclic. Do not "
+                "claim any research or action has already happened. If safe repair is not "
+                "possible, return an empty object."
             ),
         },
         {
@@ -533,40 +534,53 @@ def _repair_plan_quality(
 
     repaired_title = repaired.get("title")
     repaired_steps = repaired.get("steps")
-    if (
-        not isinstance(repaired_title, str)
-        or not repaired_title.strip()
-        or not isinstance(repaired_steps, list)
-        or not 1 <= len(repaired_steps) <= 6
-    ):
-        return None
+    if not isinstance(repaired_title, str) or not repaired_title.strip():
+        return None, "repair response omitted a non-empty title"
+    if not isinstance(repaired_steps, list) or not 1 <= len(repaired_steps) <= 6:
+        return None, "repair response must contain between 1 and 6 steps"
 
     clean: list[dict[str, Any]] = []
-    for item in repaired_steps:
+    for index, item in enumerate(repaired_steps, start=1):
         if not isinstance(item, dict):
-            return None
+            return None, f"repaired step {index} was not an object"
         step_title = item.get("title")
         description = item.get("description")
-        dependencies = item.get("depends_on")
-        if (
-            not isinstance(step_title, str)
-            or not step_title.strip()
-            or len(step_title.strip()) > 200
-            or not isinstance(description, str)
-            or len(description.strip()) > 2000
-            or not isinstance(dependencies, list)
-        ):
-            return None
+        if not isinstance(step_title, str) or not step_title.strip():
+            return None, f"repaired step {index} has no non-empty title"
+        if len(step_title.strip()) > 200:
+            return None, f"repaired step {index} title exceeds 200 characters"
+        if not isinstance(description, str) or not description.strip():
+            return None, f"repaired step {index} has no non-empty description"
+        if len(description.strip()) > 2000:
+            return None, f"repaired step {index} description exceeds 2000 characters"
+
+        # Match the planner's established default for omitted dependencies.
+        dependencies = item.get("depends_on", list(range(1, index)))
+        if not isinstance(dependencies, list):
+            return None, f"repaired step {index} dependencies are not a list"
         clean.append({
             "title": step_title.strip(),
             "description": description.strip(),
             "depends_on": dependencies,
         })
 
-    if _plan_quality_issues(goal, clean):
-        return None
-    return repaired_title.strip(), clean
+    remaining_issues = _plan_quality_issues(goal, clean)
+    if remaining_issues:
+        return None, "repaired plan still fails quality checks: " + "; ".join(remaining_issues)
+    return (repaired_title.strip(), clean), None
 
+
+def _repair_plan_quality(
+    goal: str,
+    title: str,
+    steps: list[dict[str, Any]],
+    issues: list[str],
+) -> tuple[str, list[dict[str, Any]]] | None:
+    """Compatibility wrapper returning only the repaired plan."""
+    repaired, _failure_reason = _repair_plan_quality_with_diagnostic(
+        goal, title, steps, issues
+    )
+    return repaired
 
 
 def _repair_plan_step_count(
@@ -795,13 +809,14 @@ def plan_mission(goal: str) -> dict[str, Any]:
 
     quality_issues = _plan_quality_issues(goal, clean_steps)
     if quality_issues:
-        repaired_plan = _repair_plan_quality(
+        repaired_plan, repair_failure = _repair_plan_quality_with_diagnostic(
             goal, title.strip(), clean_steps, quality_issues
         )
         if repaired_plan is None:
             raise MissionExecutionError(
                 "The planner could not produce a concise, complete plan after one "
-                "quality-repair attempt. No mission was saved."
+                "quality-repair attempt. No mission was saved. Repair validation: "
+                + (repair_failure or "unspecified validation failure")
             )
         title, clean_steps = repaired_plan
         planning_assumptions.append(
