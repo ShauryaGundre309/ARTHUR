@@ -267,22 +267,23 @@ def _dependency_validation_error(steps: list[dict[str, Any]]) -> str | None:
     return None
 
 
-def _repair_plan_dependencies(
+def _repair_plan_dependencies_with_diagnostic(
     steps: list[dict[str, Any]], validation_error: str
-) -> list[dict[str, Any]] | None:
-    """Ask the model once to repair dependencies without changing the steps."""
+) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """Repair dependencies once and return a safe, non-sensitive failure reason."""
     repair = _ollama_json([
         {
             "role": "system",
             "content": (
                 "Repair only the dependency graph. Return JSON with exactly one field: "
                 "steps. It must contain the same number and order of steps as supplied; "
-                "each item must contain only depends_on, a list of valid 1-based step "
-                "positions. Preserve step order and wording. Use [] for independent "
-                "steps. Add only genuine prerequisites; do not chain independent research "
-                "tasks. The graph must be acyclic and contain no self-dependencies, "
-                "duplicates, booleans, or out-of-range positions. If you cannot repair "
-                "it safely, return an empty object."
+                "each item must contain depends_on, a list of valid 1-based step "
+                "positions. You may repeat the unchanged title and description fields. "
+                "Preserve step order and wording. Use [] for independent steps. Add only "
+                "genuine prerequisites; do not chain independent research tasks. The graph "
+                "must be acyclic and contain no self-dependencies, duplicates, booleans, "
+                "or out-of-range positions. If you cannot repair it safely, return an "
+                "empty object."
             ),
         },
         {
@@ -293,31 +294,46 @@ def _repair_plan_dependencies(
             ),
         },
     ])
+
     repaired_steps = repair.get("steps")
-    if not isinstance(repaired_steps, list) or len(repaired_steps) != len(steps):
-        return None
+    if not isinstance(repaired_steps, list):
+        return None, "repair response did not contain a steps list"
+    if len(repaired_steps) != len(steps):
+        return None, "repair response returned a different number of steps"
 
     repaired: list[dict[str, Any]] = []
-    for original, item in zip(steps, repaired_steps):
-        # Some models repeat the original step fields even when asked to return
-        # only dependencies. Accept those known fields, but never let the repair
-        # change step wording or introduce unrelated data.
-        if (
-            not isinstance(item, dict)
-            or "depends_on" not in item
-            or set(item) - {"depends_on", "title", "description"}
-        ):
-            return None
+    for index, (original, item) in enumerate(zip(steps, repaired_steps), start=1):
+        if not isinstance(item, dict):
+            return None, f"repair response item {index} was not an object"
+        if "depends_on" not in item:
+            return None, f"repair response item {index} omitted depends_on"
+        unexpected = set(item) - {"depends_on", "title", "description"}
+        if unexpected:
+            return None, f"repair response item {index} contained unexpected fields"
         if "title" in item and item["title"] != original["title"]:
-            return None
+            return None, f"repair response changed the title of step {index}"
         if "description" in item and item["description"] != original["description"]:
-            return None
+            return None, f"repair response changed the description of step {index}"
         repaired.append({
             "title": original["title"],
             "description": original["description"],
             "depends_on": item["depends_on"],
         })
-    return repaired if _dependency_validation_error(repaired) is None else None
+
+    repaired_error = _dependency_validation_error(repaired)
+    if repaired_error:
+        return None, f"repaired graph remained invalid: {repaired_error}"
+    return repaired, None
+
+
+def _repair_plan_dependencies(
+    steps: list[dict[str, Any]], validation_error: str
+) -> list[dict[str, Any]] | None:
+    """Compatibility wrapper returning only the repaired steps."""
+    repaired, _failure_reason = _repair_plan_dependencies_with_diagnostic(
+        steps, validation_error
+    )
+    return repaired
 
 
 def _plan_quality_issues(goal: str, steps: list[dict[str, Any]]) -> list[str]:
@@ -687,7 +703,9 @@ def plan_mission(goal: str) -> dict[str, Any]:
             raise MissionExecutionError(
                 f"The generated plan contains an invalid dependency graph: {dependency_error} No mission was saved."
             )
-        repaired_steps = _repair_plan_dependencies(clean_steps, dependency_error)
+        repaired_steps, repair_failure = _repair_plan_dependencies_with_diagnostic(
+            clean_steps, dependency_error
+        )
         if repaired_steps is not None:
             clean_steps = repaired_steps
             planning_assumptions.append(
@@ -705,8 +723,8 @@ def plan_mission(goal: str) -> dict[str, Any]:
             ]
             planning_assumptions.append(
                 "The planner produced an invalid dependency graph and its one repair "
-                "attempt failed; ARTHUR used safe sequential ordering. Review the "
-                "step order before execution."
+                "attempt failed because the " + (repair_failure or "repair response was invalid") +
+                "; ARTHUR used safe sequential ordering. Review the step order before execution."
             )
 
     try:
