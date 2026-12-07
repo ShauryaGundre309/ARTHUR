@@ -270,7 +270,7 @@ def _run_registered_tool(
         raise ValueError("Invalid tool arguments.") from exc
 
 
-def execute_approved_tool(request_id: str) -> dict[str, Any]:
+def _execute_approved_tool_under_guard(request_id: str) -> dict[str, Any]:
     """Consume and execute the exact immutable call stored in an approved request."""
     # Do not consume an approval while the global stop is active.
     ensure_execution_allowed()
@@ -325,6 +325,12 @@ def execute_approved_tool(request_id: str) -> dict[str, Any]:
             pass
         raise
 
+def execute_approved_tool(request_id: str) -> dict[str, Any]:
+    """Serialize approval consumption and execution against emergency stop."""
+    with execution_guard():
+        return _execute_approved_tool_under_guard(request_id)
+
+
 
 def execute_tool(
     name: str,
@@ -340,6 +346,7 @@ def execute_tool(
     argument_keys: list[str] = []
 
     try:
+        ensure_execution_allowed()
         if not isinstance(arguments, dict):
             raise ValueError("Tool arguments must be an object.")
         argument_keys = sorted(
