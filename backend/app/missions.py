@@ -337,3 +337,36 @@ def pause_running_missions():
             (now,),
         )
         return cursor.rowcount
+
+
+
+def recover_interrupted_missions():
+    """Pause missions left running by a process crash; never replay active steps."""
+    with _connection() as connection:
+        rows = connection.execute(
+            "SELECT id FROM missions WHERE status = 'running' ORDER BY updated_at"
+        ).fetchall()
+        if not rows:
+            return []
+        now = _now()
+        mission_ids = [row["id"] for row in rows]
+        connection.execute(
+            "UPDATE missions SET status = 'paused', updated_at = ? WHERE status = 'running'",
+            (now,),
+        )
+        return mission_ids
+
+
+def list_missions_needing_recovery(limit=50):
+    """List paused missions containing a step whose execution was interrupted."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("Limit must be between 1 and 100.")
+    with _connection() as connection:
+        rows = connection.execute(
+            """SELECT DISTINCT m.id FROM missions m
+               JOIN mission_steps s ON s.mission_id = m.id
+               WHERE m.status = 'paused' AND s.status = 'running'
+               ORDER BY m.updated_at DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        return [_get_mission(connection, row["id"]) for row in rows]
