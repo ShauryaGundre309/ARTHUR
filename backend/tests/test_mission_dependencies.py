@@ -271,6 +271,21 @@ def test_planner_rejects_cyclic_dependencies_without_saving(
     assert missions.list_missions() == []
 
 
+def test_dependency_validator_identifies_exact_out_of_range_reference():
+    error = mission_executor._dependency_validation_error(
+        [
+            {"title": "Research", "depends_on": []},
+            {"title": "Compare", "depends_on": [1, 7]},
+            {"title": "Recommend", "depends_on": [2]},
+        ]
+    )
+
+    assert error == (
+        "Step 2 references missing step position(s) [7]; "
+        "valid positions are 1 through 3."
+    )
+
+
 def test_planner_falls_back_to_sequential_order_for_missing_dependency_position(
     dependency_database, monkeypatch
 ):
