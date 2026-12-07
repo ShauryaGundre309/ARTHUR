@@ -18,6 +18,7 @@ from app.approvals import (
     consume_approved_request,
     get_approval_request,
 )
+from app.emergency_stop import execution_guard, ensure_execution_allowed
 from app.security import (
     check_tool_permission,
     get_tool_policy,
@@ -263,13 +264,16 @@ def _run_registered_tool(
         raise PermissionError(f"Tool '{name}' has an invalid permission policy.")
 
     try:
-        return TOOLS[name](**arguments)
+        with execution_guard():
+            return TOOLS[name](**arguments)
     except TypeError as exc:
         raise ValueError("Invalid tool arguments.") from exc
 
 
 def execute_approved_tool(request_id: str) -> dict[str, Any]:
     """Consume and execute the exact immutable call stored in an approved request."""
+    # Do not consume an approval while the global stop is active.
+    ensure_execution_allowed()
     # Check current policy before consuming the one-time approval. A policy
     # downgrade must block execution without destroying the user's approval.
     pending_request = get_approval_request(request_id)
