@@ -1,0 +1,226 @@
+"""Validation and execution tests for dependency-aware mission steps."""
+
+import json
+
+import pytest
+
+from app import emergency_stop, execution_journal, mission_executor, missions, security, tools
+
+
+@pytest.fixture
+def dependency_database(monkeypatch, tmp_path):
+    database = tmp_path / "mission-dependencies.db"
+    monkeypatch.setattr(missions, "DB_PATH", database)
+    monkeypatch.setattr(execution_journal, "DB_PATH", database)
+    monkeypatch.setattr(emergency_stop, "DB_PATH", database)
+    monkeypatch.setenv("ARTHUR_AUDIT_LOG_PATH", str(tmp_path / "audit.jsonl"))
+    missions.initialize_mission_tables()
+    execution_journal.initialize_execution_journal()
+    emergency_stop.initialize_emergency_stop()
+    yield database
+
+
+def test_omitted_dependencies_preserve_legacy_sequential_order(dependency_database):
+    mission = missions.create_mission(
+        "Legacy order",
+        "Old-style mission creation should remain sequential",
+        [
+            {"title": "First", "description": "First step"},
+            {"title": "Second", "description": "Second step"},
+            {"title": "Third", "description": "Third step"},
+        ],
+    )
+
+    assert [step["depends_on"] for step in mission["steps"]] == [[], [1], [1, 2]]
+
+
+def test_explicit_dependencies_are_persisted_and_can_reference_later_steps(
+    dependency_database,
+):
+    mission = missions.create_mission(
+        "Reverse prerequisite",
+        "The first listed step depends on the second listed step",
+        [
+            {"title": "Dependent", "description": "", "depends_on": [2]},
+            {"title": "Prerequisite", "description": "", "depends_on": []},
+        ],
+    )
+
+    saved = missions.get_mission(mission["id"])
+    assert saved["steps"][0]["depends_on"] == [2]
+    assert saved["steps"][1]["depends_on"] == []
+
+
+@pytest.mark.parametrize(
+    "steps, message",
+    [
+        (
+            [
+                {"title": "A", "depends_on": [1]},
+            ],
+            "cannot depend on itself",
+        ),
+        (
+            [
+                {"title": "A", "depends_on": [3]},
+                {"title": "B", "depends_on": []},
+            ],
+            "missing step position",
+        ),
+        (
+            [
+                {"title": "A", "depends_on": [2]},
+                {"title": "B", "depends_on": [1]},
+            ],
+            "cycle",
+        ),
+        (
+            [
+                {"title": "A", "depends_on": [2, 2]},
+                {"title": "B", "depends_on": []},
+            ],
+            "more than once",
+        ),
+        (
+            [
+                {"title": "A", "depends_on": [True]},
+            ],
+            "integer step positions",
+        ),
+    ],
+)
+def test_invalid_dependency_graphs_are_rejected(
+    dependency_database, steps, message
+):
+    with pytest.raises(ValueError, match=message):
+        missions.create_mission("Invalid graph", "Reject unsafe graph", steps)
+
+    assert missions.list_missions() == []
+
+
+def test_step_cannot_start_until_all_dependencies_are_completed(dependency_database):
+    mission = missions.create_mission(
+        "Dependency gate",
+        "A must wait for B",
+        [
+            {"title": "A", "depends_on": [2]},
+            {"title": "B", "depends_on": []},
+        ],
+    )
+    missions.change_mission_status(mission["id"], "running")
+    dependent, prerequisite = mission["steps"]
+
+    with pytest.raises(ValueError, match="Complete every dependency"):
+        missions.change_step_status(mission["id"], dependent["id"], "running")
+
+    missions.change_step_status(mission["id"], prerequisite["id"], "running")
+    missions.change_step_status(
+        mission["id"], prerequisite["id"], "completed", result=json.dumps({"ok": True})
+    )
+    missions.change_step_status(mission["id"], dependent["id"], "running")
+
+
+def test_executor_runs_later_position_prerequisite_before_dependent(
+    dependency_database, monkeypatch
+):
+    execution_order = []
+    monkeypatch.setitem(
+        tools.TOOLS,
+        "calculator",
+        lambda expression: {"result": 2},
+    )
+
+    def select_action(_mission, step, _context):
+        execution_order.append(step["title"])
+        return {"tool": "calculator", "arguments": {"expression": "1 + 1"}}
+
+    monkeypatch.setattr(mission_executor, "_select_action", select_action)
+    monkeypatch.setattr(
+        mission_executor,
+        "_verify_result",
+        lambda **_kwargs: {"verdict": "verified", "reason": "Test evidence verified."},
+    )
+
+    mission = missions.create_mission(
+        "Dependency scheduling",
+        "Run prerequisites before dependent steps",
+        [
+            {"title": "Dependent", "description": "Needs prerequisite", "depends_on": [2]},
+            {"title": "Prerequisite", "description": "Must run first", "depends_on": []},
+        ],
+    )
+
+    result = mission_executor.execute_mission(mission["id"])
+
+    assert result["status"] == "completed"
+    assert execution_order == ["Prerequisite", "Dependent"]
+    assert [step["status"] for step in result["steps"]] == ["completed", "completed"]
+
+
+def test_failed_prerequisite_prevents_dependent_step_execution(
+    dependency_database, monkeypatch
+):
+    execution_order = []
+    monkeypatch.setitem(
+        tools.TOOLS,
+        "calculator",
+        lambda expression: {"result": 2},
+    )
+
+    def select_action(_mission, step, _context):
+        execution_order.append(step["title"])
+        return {"tool": "calculator", "arguments": {"expression": "1 + 1"}}
+
+    monkeypatch.setattr(mission_executor, "_select_action", select_action)
+    monkeypatch.setattr(
+        mission_executor,
+        "_verify_result",
+        lambda **_kwargs: {"verdict": "not_verified", "reason": "Deliberate test failure."},
+    )
+
+    mission = missions.create_mission(
+        "Failed prerequisite",
+        "A must not run if B fails",
+        [
+            {"title": "Dependent", "description": "", "depends_on": [2]},
+            {"title": "Prerequisite", "description": "", "depends_on": []},
+        ],
+    )
+
+    result = mission_executor.execute_mission(mission["id"])
+
+    assert result["status"] == "failed"
+    assert execution_order == ["Prerequisite"]
+    assert result["mission"]["steps"][0]["status"] == "pending"
+    assert result["mission"]["steps"][1]["status"] == "failed"
+
+
+def test_planner_persists_explicit_step_dependencies(dependency_database, monkeypatch):
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda _messages: {
+            "status": "ready",
+            "title": "Research and compare",
+            "assumptions": [],
+            "clarifying_questions": [],
+            "unsupported_capabilities": [],
+            "steps": [
+                {
+                    "title": "Compare results",
+                    "description": "Compare the collected results",
+                    "depends_on": [2],
+                },
+                {
+                    "title": "Collect results",
+                    "description": "Collect the required results",
+                    "depends_on": [],
+                },
+            ],
+        },
+    )
+
+    mission = mission_executor.plan_mission("Collect results and compare them")
+
+    assert mission["steps"][0]["depends_on"] == [2]
+    assert mission["steps"][1]["depends_on"] == []
