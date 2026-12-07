@@ -321,18 +321,54 @@ def plan_mission(goal: str) -> dict[str, Any]:
             "depends_on": dependencies,
         })
 
+    planning_assumptions = [
+        item.strip()[:500] for item in assumptions[:10]
+    ]
+
     try:
         mission = create_mission(
             title=title.strip()[:200], goal=goal, steps=clean_steps
         )
-        mission["planning_assumptions"] = [
-            item.strip()[:500] for item in assumptions[:10]
-        ]
-        return mission
     except ValueError as exc:
-        raise MissionExecutionError(
-            f"The mission could not be saved: {exc}"
-        ) from exc
+        # A small local model can invent dependency positions or produce a
+        # cyclic graph. Never persist that graph. Fall back to a conservative
+        # sequential plan, which is always valid and preserves every step.
+        dependency_errors = (
+            "references a missing step position",
+            "integer step positions",
+            "same step more than once",
+            "cannot depend on itself",
+            "contain a cycle",
+        )
+        if not any(message in str(exc) for message in dependency_errors):
+            raise MissionExecutionError(
+                f"The mission could not be saved: {exc}"
+            ) from exc
+
+        safe_steps = [
+            {
+                "title": step["title"],
+                "description": step["description"],
+                "depends_on": list(range(1, position)),
+            }
+            for position, step in enumerate(clean_steps, start=1)
+        ]
+        try:
+            mission = create_mission(
+                title=title.strip()[:200], goal=goal, steps=safe_steps
+            )
+        except ValueError as fallback_exc:
+            raise MissionExecutionError(
+                f"The mission could not be saved after dependency fallback: {fallback_exc}"
+            ) from fallback_exc
+
+        planning_assumptions.append(
+            "The planner produced an invalid dependency graph; ARTHUR replaced "
+            "it with safe sequential ordering. Review the step order before execution."
+        )
+
+    mission["planning_assumptions"] = planning_assumptions
+    return mission
 
 
 def _completed_context(mission: dict[str, Any]) -> list[dict[str, Any]]:
