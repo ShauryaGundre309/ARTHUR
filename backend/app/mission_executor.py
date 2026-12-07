@@ -37,6 +37,7 @@ from app.missions import (
 )
 
 from app.approvals import get_approval_request
+from app.emergency_stop import EmergencyStopActive, ensure_execution_allowed
 from app.tools import execute_approved_tool, execute_tool, list_tools
 
 
@@ -1132,6 +1133,7 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
     if mission is None:
         raise LookupError("Mission not found.")
 
+    ensure_execution_allowed()
     if mission["status"] not in {"pending", "paused"}:
         raise ValueError("Only pending or paused missions can be executed.")
 
@@ -1214,6 +1216,7 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                 if item["id"] == original_step["id"]
             )
 
+            ensure_execution_allowed()
             change_step_status(mission_id, step["id"], "running")
 
             completed_context = _completed_context(mission)
@@ -1233,6 +1236,7 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                     step,
                     completed_context,
                 )
+                ensure_execution_allowed()
                 tool_result = execute_tool(
                     action["tool"],
                     action["arguments"],
@@ -1291,6 +1295,15 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                 result=saved_result,
             )
 
+        except EmergencyStopActive:
+            # A stop is a pause condition, never a mission failure.
+            try:
+                current = get_mission(mission_id)
+                if current and current["status"] == "running":
+                    change_mission_status(mission_id, "paused")
+            except Exception:
+                pass
+            return get_mission(mission_id)
         except Exception as exc:
             error_message = str(exc).strip() or type(exc).__name__
             persistence_errors: list[str] = []
