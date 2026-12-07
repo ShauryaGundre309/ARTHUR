@@ -326,3 +326,14 @@ def change_step_status(
         )
 
         return _get_mission(connection, mission_id)
+
+
+def pause_running_missions():
+    """Pause every mission currently marked as running."""
+    with _connection() as connection:
+        now = _now()
+        cursor = connection.execute(
+            "UPDATE missions SET status = 'paused', updated_at = ? WHERE status = 'running'",
+            (now,),
+        )
+        return cursor.rowcount
