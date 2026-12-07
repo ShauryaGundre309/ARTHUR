@@ -24,6 +24,11 @@ from app.approvals import (
     decide_approval_request,
 )
 from app.tools import execute_approved_tool
+from app.execution_journal import (
+    initialize_execution_journal,
+    recover_interrupted_attempts,
+    list_execution_attempts,
+)
 from app.security import (
     TOOL_POLICIES,
     get_tool_policy,
@@ -85,6 +90,8 @@ async def startup():
     initialize_mission_tables()
     initialize_approval_tables()
     initialize_emergency_stop()
+    initialize_execution_journal()
+    recover_interrupted_attempts()
     recover_interrupted_missions()
 
 
@@ -527,6 +534,23 @@ def create_mission_endpoint(request: MissionCreateRequest):
         raise HTTPException(status_code=422, detail=str(exc))
 
 
+
+
+@app.get("/execution-attempts")
+def execution_attempts_endpoint(
+    status: str | None = Query(default=None),
+    mission_id: str | None = Query(default=None, max_length=100),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    """List durable tool execution attempts without exposing raw arguments."""
+    try:
+        return {
+            "attempts": list_execution_attempts(
+                status=status, mission_id=mission_id, limit=limit
+            )
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @app.get("/missions/recovery")
