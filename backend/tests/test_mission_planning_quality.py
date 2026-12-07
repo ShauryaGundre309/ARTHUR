@@ -228,6 +228,11 @@ def test_recommendation_plan_without_final_recommendation_is_repaired(
                     "upgradeability, and value for the stated workloads.",
                     "depends_on": [1],
                 },
+                {
+                    "title": "Final recommendation",
+                    "description": "Recommend the best laptop and explain the trade-offs.",
+                    "depends_on": [2],
+                },
             ],
         }
     ])
