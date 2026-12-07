@@ -271,6 +271,19 @@ def test_planner_rejects_cyclic_dependencies_without_saving(
     assert missions.list_missions() == []
 
 
+def test_dependency_validator_identifies_invalid_dependency_value_type():
+    error = mission_executor._dependency_validation_error(
+        [
+            {"title": "Research", "depends_on": []},
+            {"title": "Compare", "depends_on": [1, "3"]},
+        ]
+    )
+
+    assert error == (
+        "Step 2 dependency at index 1 must be an integer step position, not str."
+    )
+
+
 def test_dependency_validator_identifies_exact_out_of_range_reference():
     error = mission_executor._dependency_validation_error(
         [
