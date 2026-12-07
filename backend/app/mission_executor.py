@@ -335,6 +335,7 @@ def plan_mission(goal: str) -> dict[str, Any]:
         # sequential plan, which is always valid and preserves every step.
         dependency_errors = (
             "references a missing step position",
+            "dependencies must be a list of step positions",
             "integer step positions",
             "same step more than once",
             "cannot depend on itself",
