@@ -1137,6 +1137,18 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
     if mission["status"] not in {"pending", "paused"}:
         raise ValueError("Only pending or paused missions can be executed.")
 
+    interrupted_steps = [
+        step for step in mission["steps"] if step["status"] == "running"
+    ]
+    if interrupted_steps:
+        # The previous process may have completed an external action before
+        # crashing. Never replay it automatically: the outcome is ambiguous.
+        raise MissionExecutionError(
+            "This mission has an interrupted step whose action outcome is "
+            "unknown. Inspect GET /missions/recovery and verify the action "
+            "externally before deciding how to proceed. Automatic replay is blocked."
+        )
+
     if any(step["status"] == "failed" for step in mission["steps"]):
         raise ValueError(
             "This mission contains a failed step and cannot currently resume."
