@@ -149,3 +149,26 @@ def test_resolution_rejects_missing_note_and_unknown_attempt(recovery_db):
     assert missing_note.status_code == 422
     unknown = client.get("/execution-attempts/not-real")
     assert unknown.status_code == 404
+
+
+
+def test_resolution_endpoint_does_not_execute_a_retry(recovery_db, monkeypatch):
+    attempt, mission_id, _ = _make_interrupted_attempt()
+    calls = []
+
+    from app import tools
+
+    monkeypatch.setitem(
+        tools.TOOLS,
+        "calculator",
+        lambda expression: calls.append(expression) or {"result": 10},
+    )
+
+    response = client.post(
+        f"/execution-attempts/{attempt['id']}/resolution",
+        json={"decision": "retry_authorized", "note": "Verified no action occurred."},
+    )
+
+    assert response.status_code == 200
+    assert calls == []
+    assert missions.get_mission(mission_id)["steps"][0]["status"] == "pending"
