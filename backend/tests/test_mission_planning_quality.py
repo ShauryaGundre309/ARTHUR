@@ -224,8 +224,9 @@ def test_recommendation_plan_without_final_recommendation_is_repaired(
                 },
                 {
                     "title": "Compare specifications",
-                    "description": "Compare CPU, GPU, RAM, storage, display, thermals, "
-                    "upgradeability, and value for the stated workloads.",
+                    "description": "Compare CPU, GPU, dedicated VRAM and its impact on local AI/ML workloads, "
+                    "CUDA and GPU software compatibility, RAM, storage, display, thermals, "
+                    "cooling, sustained performance, upgradeability, and value for the stated workloads.",
                     "depends_on": [1],
                 },
                 {
