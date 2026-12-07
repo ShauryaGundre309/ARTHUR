@@ -509,3 +509,73 @@ def test_planner_persists_explicit_step_dependencies(dependency_database, monkey
 
     assert mission["steps"][0]["depends_on"] == [2]
     assert mission["steps"][1]["depends_on"] == []
+
+def _verify_web_result(monkeypatch, responses):
+    calls = []
+
+    def fake_ollama_json(messages):
+        calls.append(messages)
+        return responses.pop(0)
+
+    monkeypatch.setattr(mission_executor, "_ollama_json", fake_ollama_json)
+    return calls, mission_executor._verify_result(
+        mission={"goal": "Research laptop specifications."},
+        step={
+            "title": "Collect specifications",
+            "description": "Collect source-backed laptop specifications.",
+        },
+        tool_name="web_search",
+        tool_result={"results": [{"title": "Example", "url": "https://example.com"}]},
+        completed_context=[],
+        tool_arguments={"query": "laptop specifications"},
+    )
+
+
+def test_verifier_retries_once_with_exact_verdict_choices(monkeypatch):
+    calls, result = _verify_web_result(
+        monkeypatch,
+        [
+            {
+                "verdict": "verified|not_verified|uncertain",
+                "reason": "The model repeated the available choices.",
+            },
+            {"verdict": "verified", "reason": "The evidence supports this step."},
+        ],
+    )
+
+    assert result == {
+        "verdict": "verified",
+        "reason": "The evidence supports this step.",
+    }
+    assert len(calls) == 2
+    assert "MUST be exactly one" in calls[0][0]["content"]
+    assert "Choose ONE value only" in calls[1][0]["content"]
+
+
+def test_verifier_fails_closed_when_retry_is_still_invalid(monkeypatch):
+    calls = []
+
+    def fake_ollama_json(messages):
+        calls.append(messages)
+        return {"verdict": "maybe", "reason": "Cannot determine."}
+
+    monkeypatch.setattr(mission_executor, "_ollama_json", fake_ollama_json)
+
+    with pytest.raises(
+        mission_executor.MissionExecutionError,
+        match="invalid verdict after one retry",
+    ):
+        mission_executor._verify_result(
+            mission={"goal": "Research laptop specifications."},
+            step={
+                "title": "Collect specifications",
+                "description": "Collect source-backed laptop specifications.",
+            },
+            tool_name="web_search",
+            tool_result={"results": []},
+            completed_context=[],
+            tool_arguments={"query": "laptop specifications"},
+        )
+
+    assert len(calls) == 2
+
