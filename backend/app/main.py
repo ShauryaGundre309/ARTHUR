@@ -1,6 +1,7 @@
 
 """FastAPI application for A.R.T.H.U.R."""
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -62,11 +63,19 @@ from app.mission_executor import (
 )
 
 
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    """Initialize persistent services and recover interrupted work on startup."""
+    await startup()
+    yield
+
+
 app = FastAPI(
     title="ARTHUR",
     description="Autonomous Reasoning and Task Handling Utility for Research",
     version="0.8.0",
     dependencies=[Depends(require_api_key)],
+    lifespan=lifespan,
 )
 
 OLLAMA_URL = "http://127.0.0.1:11434"
@@ -86,7 +95,6 @@ You currently have no computer-control tools unless connected by the application
 """
 
 
-@app.on_event("startup")
 async def startup():
     initialize_database()
     initialize_mission_tables()
