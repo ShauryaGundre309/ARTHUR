@@ -632,3 +632,94 @@ def test_ai_laptop_quality_repair_normalizes_omitted_gpu_software_compatibility(
     combined = " ".join(step["description"] for step in repaired[1]).casefold()
     assert "cuda support where applicable" in combined
     assert "ai/ml frameworks" in combined
+
+
+
+def test_laptop_research_normalizer_preserves_explicit_deliverables():
+    goal = (
+        "Research the best laptops under ₹1,00,000 in India for AI/ML development. "
+        "Compare current prices, CPU, GPU, GPU VRAM, RAM, storage, display, battery life, "
+        "cooling, and upgradeability. Prioritize official manufacturer specifications "
+        "and credible independent reviews. Identify at least three suitable laptops, "
+        "verify important claims using multiple sources, explain trade-offs, and "
+        "recommend the best overall option. Clearly identify information that could "
+        "not be verified."
+    )
+    steps = [
+        {
+            "title": "Research laptop options",
+            "description": "Search for suitable laptop configurations.",
+            "depends_on": [],
+        },
+        {
+            "title": "Compare specifications",
+            "description": "Compare performance and features.",
+            "depends_on": [1],
+        },
+        {
+            "title": "Recommend the best laptop",
+            "description": "Choose the best option.",
+            "depends_on": [1, 2],
+        },
+    ]
+
+    normalized = mission_executor._normalize_explicit_research_requirements(
+        goal, steps
+    )
+    research = normalized[0]["description"].casefold()
+    comparison = normalized[1]["description"].casefold()
+    recommendation = normalized[2]["description"].casefold()
+
+    assert "at least three" in research
+    assert "current prices" in research
+    assert "official manufacturer" in research
+    assert "independent reviews" in research
+    assert "multiple sources" in research
+    assert "source urls" in research
+    for criterion in (
+        "cpu", "gpu", "gpu vram", "ram", "storage", "display",
+        "battery life", "cooling", "upgradeability",
+    ):
+        assert criterion in comparison
+    assert "best-overall recommendation" in recommendation
+    assert "could not be verified" in recommendation
+
+
+def test_dependency_repair_failure_is_not_exposed_as_planning_assumption(
+    isolated_missions, monkeypatch
+):
+    _plan(monkeypatch, {
+        "status": "ready",
+        "title": "Two-Step Task",
+        "assumptions": ["The task uses the supplied input."],
+        "clarifying_questions": [],
+        "unsupported_capabilities": [],
+        "steps": [
+            {
+                "title": "First step",
+                "description": "Complete the first part.",
+                "depends_on": [99],
+            },
+            {
+                "title": "Second step",
+                "description": "Complete the second part.",
+                "depends_on": [],
+            },
+        ],
+    })
+    monkeypatch.setattr(
+        mission_executor,
+        "_repair_plan_dependencies_with_diagnostic",
+        lambda steps, error: (None, "repair model returned malformed JSON"),
+    )
+
+    mission = mission_executor.plan_mission("Complete a two-step task.")
+
+    assert mission["planning_assumptions"] == [
+        "The task uses the supplied input."
+    ]
+    assert [step["depends_on"] for step in mission["steps"]] == [[], [1]]
+    assert all(
+        "malformed" not in item.casefold()
+        for item in mission["planning_assumptions"]
+    )
