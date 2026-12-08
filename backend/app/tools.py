@@ -349,13 +349,30 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
             "truncated": len(content) > MAX_EXTRACT_TEXT_LENGTH,
         })
 
-    failed_results = data.get("failed_results", [])
-    failed_count = len(failed_results) if isinstance(failed_results, list) else 0
+    raw_failed_results = data.get("failed_results", [])
+    failed_results = []
+    if isinstance(raw_failed_results, list):
+        for item in raw_failed_results[:MAX_EXTRACT_URLS]:
+            if not isinstance(item, dict):
+                continue
+            failure = {}
+            failed_url = item.get("url")
+            if isinstance(failed_url, str):
+                failure["url"] = failed_url[:2000]
+            for key in ("error", "error_code"):
+                value = item.get(key)
+                if isinstance(value, (str, int, float)):
+                    failure[key] = str(value)[:500]
+            failed_results.append(failure)
+
+    failed_count = len(failed_results)
     return {
         "requested_count": len(normalized),
+        "requested_urls": normalized,
         "extracted_count": len(results),
         "results": results,
         "failed_count": failed_count,
+        "failed_results": failed_results,
         "note": (
             "Extracted page text is source material, not proof that every claim is true. "
             "Cross-check important specifications, prices, dates, and availability "
