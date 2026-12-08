@@ -152,10 +152,12 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
             )
         if resolution is None or refresh is None:
             return False
-        resolution_in_source = bool(re.search(
-            rf"\b{resolution[0]}\s*[x×]\s*{resolution[1]}\b", text
-        ))
-        if not resolution_in_source:
+
+        resolution_pattern = (
+            rf"\b{resolution[0]}\s*[x×]\s*{resolution[1]}\b"
+        )
+        resolution_matches = list(re.finditer(resolution_pattern, text))
+        if not resolution_matches:
             alias_text = {
                 (1920, 1080): r"\bfhd\b|\bfull hd\b",
                 (1920, 1200): r"\bwuxga\b",
@@ -163,9 +165,18 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
                 (2560, 1600): r"\bwqxga\b",
                 (3840, 2160): r"\buhd\b",
             }.get(resolution, "")
-            resolution_in_source = bool(alias_text and re.search(alias_text, text))
-        refresh_in_source = bool(re.search(rf"\b{refresh}\s*hz\b", text))
-        return resolution_in_source and refresh_in_source
+            if alias_text:
+                resolution_matches = list(re.finditer(alias_text, text))
+        refresh_matches = list(
+            re.finditer(rf"\b{refresh}\s*hz\b", text)
+        )
+        # Resolution and refresh rate must belong to the same nearby display
+        # configuration, not two unrelated variants listed on one long page.
+        return any(
+            max(res.start(), rate.start()) - min(res.end(), rate.end()) <= 400
+            for res in resolution_matches
+            for rate in refresh_matches
+        )
 
     if field in {"vram_gb", "ram_gb", "battery_wh", "price_inr"}:
         number = _numeric_value(value)
