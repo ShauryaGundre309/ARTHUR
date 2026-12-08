@@ -1417,21 +1417,21 @@ def _laptop_gpu_compatibility_query(completed_context: list[dict[str, Any]]) -> 
                     page_text.append(value[:6000])
     corpus = " ".join(page_text)
     patterns = (
-        r"(?:NVIDIA\\s+)?(?:GeForce\\s+)?RTX\\s*\\d{4}(?:\\s*Ti)?",
-        r"(?:AMD\\s+)?Radeon\\s+RX\\s*\\d{3,4}[A-Za-z]{0,2}",
-        r"Intel\\s+Arc\\s+[A-Za-z]?\\d{3,4}",
+        r"(?:NVIDIA\s+)?(?:GeForce\s+)?RTX\s*\d{4}(?:\s*Ti)?",
+        r"(?:AMD\s+)?Radeon\s+RX\s*\d{3,4}[A-Za-z]{0,2}",
+        r"Intel\s+Arc\s+[A-Za-z]?\d{3,4}",
     )
     models = []
     for pattern in patterns:
         for match in re.finditer(pattern, corpus, re.IGNORECASE):
-            name = re.sub(r"\\s+", " ", match.group()).strip()
+            name = re.sub(r"\s+", " ", match.group()).strip()
             if name.casefold() not in {item.casefold() for item in models}:
                 models.append(name)
     model_text = ", ".join(models[:3]) if models else "the three discovered laptop GPUs"
     vendors = []
-    if re.search(r"\\b(?:rtx|geforce|nvidia)\\b", corpus, re.IGNORECASE):
+    if re.search(r"\b(?:rtx|geforce|nvidia)\b", corpus, re.IGNORECASE):
         vendors.append("NVIDIA CUDA")
-    if re.search(r"\\b(?:radeon|rocm|amd)\\b", corpus, re.IGNORECASE):
+    if re.search(r"\b(?:radeon|rocm|amd)\b", corpus, re.IGNORECASE):
         vendors.append("AMD ROCm")
     if not vendors:
         vendors = ["NVIDIA CUDA", "AMD ROCm"]
