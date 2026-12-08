@@ -1507,11 +1507,11 @@ def _required_gpu_doc_domains(
                 page_text.append(item["content"][:12000])
     corpus = " ".join(page_text).casefold()
     required = []
-    if re.search(r"\\b(?:rtx|geforce)\\s*\\d{4}|nvidia", corpus):
+    if re.search(r"\b(?:rtx|geforce)\s*\d{4}|nvidia", corpus):
         required.append("nvidia.com")
-    if re.search(r"\\bradeon\\s+rx\\s*\\d{3,4}|\\brx\\s*\\d{3,4}[a-z]?", corpus):
+    if re.search(r"\bradeon\s+rx\s*\d{3,4}|\brx\s*\d{3,4}[a-z]?", corpus):
         required.append("amd.com")
-    if re.search(r"\\barc\\s+[a-z]?\\d{3,4}|\\bintel\\s+arc\\b", corpus):
+    if re.search(r"\barc\s+[a-z]?\d{3,4}|\bintel\s+arc\b", corpus):
         required.append("intel.com")
     if required:
         required.append("pytorch.org")
