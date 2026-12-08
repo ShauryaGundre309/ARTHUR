@@ -29,13 +29,51 @@ def run_benchmark() -> dict:
 
     requested_urls = list(dict.fromkeys(item["url"] for item in requested))
     extracted_by_url: dict[str, dict] = {}
+    failed_by_url: dict[str, dict] = {}
     failed_count = 0
     for offset in range(0, len(requested_urls), 5):
-        result = web_extract(requested_urls[offset:offset + 5])
+        batch_urls = requested_urls[offset:offset + 5]
+        result = web_extract(batch_urls)
         failed_count += result.get("failed_count", 0)
         for source in result.get("results", []):
             if isinstance(source, dict) and isinstance(source.get("url"), str):
                 extracted_by_url[source["url"]] = source
+        for failure in result.get("failed_results", []):
+            if isinstance(failure, dict) and isinstance(failure.get("url"), str):
+                failed_by_url[failure["url"]] = failure
+
+    retrieval_diagnostics = []
+    for expected in requested:
+        url = expected["url"]
+        extracted = extracted_by_url.get(url)
+        failure = failed_by_url.get(url)
+        if isinstance(extracted, dict):
+            content = extracted.get("content")
+            retrieval_diagnostics.append({
+                "url": url,
+                "candidate_key": expected["candidate_key"],
+                "expected_role": expected["expected_role"],
+                "status": "extracted",
+                "content_chars": len(content) if isinstance(content, str) else 0,
+                "truncated": bool(extracted.get("truncated", False)),
+            })
+        elif isinstance(failure, dict):
+            retrieval_diagnostics.append({
+                "url": url,
+                "candidate_key": expected["candidate_key"],
+                "expected_role": expected["expected_role"],
+                "status": "provider_failed",
+                "error": failure.get("error"),
+                "error_code": failure.get("error_code"),
+            })
+        else:
+            retrieval_diagnostics.append({
+                "url": url,
+                "candidate_key": expected["candidate_key"],
+                "expected_role": expected["expected_role"],
+                "status": "not_returned",
+                "note": "Tavily returned neither extracted content nor a failure record for this requested URL.",
+            })
 
     sources = []
     source_role_mismatches = []
@@ -88,6 +126,7 @@ def run_benchmark() -> dict:
         "sources_requested": len(requested_urls),
         "sources_extracted": len(sources),
         "failed_source_count": failed_count,
+        "retrieval_diagnostics": retrieval_diagnostics,
         "source_role_mismatches": source_role_mismatches,
         "extraction": diagnostics,
         "score": scored,
