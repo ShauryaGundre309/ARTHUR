@@ -111,11 +111,11 @@ def _display_components(value: Any) -> tuple[str | None, int | None]:
 def _model_core(value: Any) -> str:
     compact = _normalized_text(value)
     patterns = (
-        r"i[3579]\\d{4,5}[a-z]{0,3}|"
-        r"ryzen[3579]\\d{4}[a-z]{0,3}|"
-        r"ultra[3579]\\d{3}[a-z]{0,2}|"
-        r"rtx\\d{4}(?:ti)?|gtx\\d{4}(?:ti)?|"
-        r"rx\\d{3,4}[a-z]{0,2}|arc[a-z]?\\d{3,4}[a-z]?"
+        r"i[3579]\d{4,5}[a-z]{0,3}|"
+        r"ryzen[3579]\d{4}[a-z]{0,3}|"
+        r"ultra[3579]\d{3}[a-z]{0,2}|"
+        r"rtx\d{4}(?:ti)?|gtx\d{4}(?:ti)?|"
+        r"rx\d{3,4}[a-z]{0,2}|arc[a-z]?\d{3,4}[a-z]?"
     )
     match = re.search(patterns, compact)
     return match.group() if match else compact
