@@ -127,11 +127,31 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
                 )
             refresh_match = re.search(r"(\\d{2,3})\\s*hz", value.casefold())
             refresh = int(refresh_match.group(1)) if refresh_match else None
+        if resolution is None and isinstance(value, str):
+            aliases = {
+                "fhd": (1920, 1080), "fullhd": (1920, 1080),
+                "wuxga": (1920, 1200), "qhd": (2560, 1440),
+                "wqxga": (2560, 1600), "uhd": (3840, 2160),
+            }
+            compact_value = _compact(value)
+            resolution = next(
+                (dimensions for alias, dimensions in aliases.items() if alias in compact_value),
+                None,
+            )
         if resolution is None or refresh is None:
             return False
         resolution_in_source = bool(re.search(
             rf"\\b{resolution[0]}\\s*[x×]\\s*{resolution[1]}\\b", text
         ))
+        if not resolution_in_source:
+            alias_text = {
+                (1920, 1080): r"\\bfhd\\b|\\bfull hd\\b",
+                (1920, 1200): r"\\bwuxga\\b",
+                (2560, 1440): r"\\bqhd\\b",
+                (2560, 1600): r"\\bwqxga\\b",
+                (3840, 2160): r"\\buhd\\b",
+            }.get(resolution, "")
+            resolution_in_source = bool(alias_text and re.search(alias_text, text))
         refresh_in_source = bool(re.search(rf"\\b{refresh}\\s*hz\\b", text))
         return resolution_in_source and refresh_in_source
 
@@ -152,6 +172,11 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
         else:
             labels = r"(?:price|mrp|selling price|\\binr\\b|₹|\\brs\\.?\\b)"
             unit = ""
+        if field == "price_inr":
+            for match in re.finditer(r"(?:₹|\\binr\\b|\\brs\\.?\\b)\\s*([\\d,]+)", text, re.IGNORECASE):
+                digits = re.sub(r"\\D", "", match.group(1))
+                if digits and float(digits) == number:
+                    return True
         patterns = (
             rf"{labels}.{{0,140}}?{number_text}{unit}",
             rf"{number_text}{unit}.{{0,140}}?{labels}",
