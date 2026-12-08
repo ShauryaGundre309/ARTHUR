@@ -761,3 +761,114 @@ def test_executor_uses_internal_synthesis_for_final_recommendation(
     assert saved["tool"] == "mission_synthesis"
     assert saved["result"] == synthesis_result
     assert saved["verification"]["verdict"] == "verified"
+
+
+def test_research_verifier_rejects_retailer_only_evidence_for_official_and_independent_step(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda *_args, **_kwargs: pytest.fail(
+            "LLM verifier must not override deterministic source requirements"
+        ),
+    )
+
+    result = mission_executor._verify_result(
+        mission={"goal": "Research laptops using official specs and independent reviews."},
+        step={
+            "title": "Verify Official Specifications and Independent Reviews",
+            "description": "Use official manufacturer specifications and independent reviews.",
+        },
+        tool_name="web_extract",
+        tool_result={
+            "results": [
+                {
+                    "url": "https://www.flipkart.com/laptop",
+                    "content": "Retailer product listing",
+                },
+                {
+                    "url": "https://www.amazon.in/laptop",
+                    "content": "Retailer product listing",
+                },
+            ]
+        },
+        completed_context=[],
+        tool_arguments={"urls": ["https://www.flipkart.com/laptop"]},
+    )
+
+    assert result["verdict"] == "uncertain"
+    assert "official manufacturer documentation" in result["reason"]
+    assert "independent review coverage" in result["reason"]
+
+
+def test_research_verifier_accepts_required_source_mix_for_llm_review(monkeypatch):
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda *_args, **_kwargs: {
+            "verdict": "verified",
+            "reason": "Both required source categories are present.",
+        },
+    )
+
+    result = mission_executor._verify_result(
+        mission={"goal": "Research laptop specifications and reviews."},
+        step={
+            "title": "Verify Official Specifications and Independent Reviews",
+            "description": "Use official manufacturer specifications and independent reviews.",
+        },
+        tool_name="web_extract",
+        tool_result={
+            "results": [
+                {
+                    "url": "https://www.asus.com/laptops/specs",
+                    "content": "Manufacturer specifications",
+                },
+                {
+                    "url": "https://www.notebookcheck.net/review",
+                    "content": "Independent review",
+                },
+            ]
+        },
+        completed_context=[],
+        tool_arguments={"urls": []},
+    )
+
+    assert result["verdict"] == "verified"
+
+
+def test_synthesis_refuses_recommendation_without_official_and_independent_sources(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda *_args, **_kwargs: pytest.fail(
+            "Synthesis must reject inadequate evidence before calling the model"
+        ),
+    )
+    context = [{
+        "step_number": 1,
+        "saved_result": json.dumps({
+            "results": [
+                {"url": "https://www.flipkart.com/laptop", "content": "Retailer listing"},
+                {"url": "https://www.amazon.in/laptop", "content": "Retailer listing"},
+            ]
+        }),
+    }]
+
+    with pytest.raises(
+        mission_executor.MissionExecutionError,
+        match="missing official manufacturer documentation and independent review coverage",
+    ):
+        mission_executor._synthesize_from_context(
+            {
+                "goal": (
+                    "Research laptops using official specifications and independent reviews, "
+                    "then recommend the best option."
+                )
+            },
+            {"title": "Recommend", "description": "Use completed evidence."},
+            context,
+        )
