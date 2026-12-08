@@ -1161,6 +1161,28 @@ def _synthesize_from_context(
         context = context[:24000] + " [CONTEXT TRUNCATED]"
     # Validate the evidence BEFORE invoking the model. A synthesis prompt is not
     # an enforcement boundary: inadequate evidence must never reach generation.
+    evidence_urls = set(re.findall(
+        r"""https?://[^\s"'<>]+""",
+        context,
+    ))
+
+    goal_text = str(mission.get("goal", "")).casefold()
+    if "official" in goal_text and "independent" in goal_text:
+        source_types = {
+            classify_research_source(url) for url in evidence_urls
+        }
+        missing = []
+        if "official" not in source_types:
+            missing.append("official manufacturer documentation")
+        if "independent_review" not in source_types:
+            missing.append("independent review coverage")
+        if missing:
+            raise MissionExecutionError(
+                "Cannot produce a confident recommendation: saved research evidence "
+                "is missing " + " and ".join(missing)
+                + ". Gather qualifying sources before retrying synthesis."
+            )
+
     result = _ollama_json([
         {
             "role": "system",
@@ -1202,28 +1224,6 @@ def _synthesize_from_context(
         )
 
     # Citation allowlist: synthesis may cite only URLs actually present in saved evidence.
-    evidence_urls = set(re.findall(
-        r"""https?://[^\s"'<>]+""",
-        context,
-    ))
-
-    goal_text = str(mission.get("goal", "")).casefold()
-    if "official" in goal_text and "independent" in goal_text:
-        source_types = {
-            classify_research_source(url) for url in evidence_urls
-        }
-        missing = []
-        if "official" not in source_types:
-            missing.append("official manufacturer documentation")
-        if "independent_review" not in source_types:
-            missing.append("independent review coverage")
-        if missing:
-            raise MissionExecutionError(
-                "Cannot produce a confident recommendation: saved research evidence "
-                "is missing " + " and ".join(missing)
-                + ". Gather qualifying sources before retrying synthesis."
-            )
-
     normalized_sources: list[dict[str, Any]] = []
     for item in sources:
         if not isinstance(item, dict):
