@@ -227,6 +227,8 @@ def test_quality_gate_normalizes_display_aliases_and_vendor_prefixes():
             "NVIDIA GeForce RTX 4060 Graphics Memory 8GB "
             "Display WUXGA 165Hz ANV16-41-PRICE"
         )
+    # The review's exact regional SKU must appear in that review's own text.
+    source_map["https://www.notebookcheck.net/review"]["source_text"] += " ANV16-41-R5AT"
     items = [
         {
             "laptop_name": "Acer Nitro V16",
