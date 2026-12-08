@@ -1611,15 +1611,23 @@ def _select_action(
                     'For laptop_source_search, return exactly '
                     '{"tool":"laptop_source_search","arguments":'
                     '{"model":"exact laptop model","brand":"asus"}}. '
-                    "For laptop research, identify candidate models first, then call "
-                    "laptop_source_search separately for EACH model. This performs distinct "
-                    "official-specification, independent-review, and Indian-price searches. "
-                    "Extract only URLs returned in the matching role bucket. Retailer pages "
-                    "must never be used as official specifications or independent reviews. "
-                    "Use web_search to discover candidate sources, then web_extract "
-                    "to inspect up to five relevant public source URLs. Prefer official "
-                    "manufacturer or primary documentation for specifications and independent "
-                    "sources for corroboration. Do not treat search snippets as verified facts. "
+                    'For laptop_source_search_batch, return exactly '
+                    '{"tool":"laptop_source_search_batch","arguments":{"candidates":['
+                    '{"model":"candidate model 1","brand":"asus"},'
+                    '{"model":"candidate model 2","brand":"lenovo"},'
+                    '{"model":"candidate model 3","brand":"acer"}]}}. '
+                    "For AI/ML laptop missions, follow the ordered workflow in the current "
+                    "step description: discover exactly three candidates with web_search; "
+                    "then call laptop_source_search_batch once with those three models copied "
+                    "from actual search results; then extract one official, one independent "
+                    "review, and one Indian retailer price page for EACH candidate (nine URLs "
+                    "total) with web_extract. web_extract accepts up to ten URLs. Never mix "
+                    "role buckets, invent candidate names, or substitute retailer pages for "
+                    "official specs or independent reviews. For GPU software compatibility, "
+                    "search for official NVIDIA CUDA/PyTorch or AMD ROCm documentation and "
+                    "extract those official pages separately. Search snippets are leads, not "
+                    "verified evidence. Follow the current step's named tool rather than "
+                    "choosing a different tool because it seems convenient. "
                     "Do not add other keys. Never invent tools or results. "
 
                     "Do not use shell commands or unregistered actions. "
@@ -1687,10 +1695,43 @@ def _select_action(
 
 
     if action["tool"] not in available_names:
-
         raise MissionExecutionError("The model selected an unavailable tool.")
 
+    if action["tool"] == "laptop_source_search_batch":
+        candidates = action["arguments"].get("candidates")
+        if not isinstance(candidates, list) or len(candidates) != 3:
+            raise MissionExecutionError(
+                "Laptop research requires exactly three candidates from the preceding search results."
+            )
+        for candidate in candidates:
+            if (
+                not isinstance(candidate, dict)
+                or not isinstance(candidate.get("model"), str)
+                or not isinstance(candidate.get("brand"), str)
+                or not _candidate_appears_in_search_evidence(
+                    candidate["model"], candidate["brand"], completed_context
+                )
+            ):
+                raise MissionExecutionError(
+                    "A proposed laptop candidate could not be matched to the preceding web-search results. "
+                    "Do not invent candidate models; use three models actually found in the search."
+                )
 
+    if (
+        _is_laptop_research_goal(mission.get("goal", ""))
+        and "web_extract" in step.get("description", "").casefold()
+    ):
+        description = step.get("description", "").casefold()
+        if "nine urls" in description or "one source per role" in description:
+            urls = _extract_laptop_urls_for_all_candidates(completed_context)
+            action = {"tool": "web_extract", "arguments": {"urls": urls}}
+        elif "gpu compatibility" in description:
+            urls = _extract_gpu_compatibility_urls(completed_context)
+            if not urls:
+                raise MissionExecutionError(
+                    "No official GPU software-compatibility pages were found in the preceding search."
+                )
+            action = {"tool": "web_extract", "arguments": {"urls": urls[:3]}}
 
     return action
 
