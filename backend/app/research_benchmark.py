@@ -121,12 +121,15 @@ def score_laptop_benchmark(predicted_observations: list[dict[str, Any]]) -> dict
     counts = {"correct": 0, "wrong": 0, "unknown": 0}
     laptop_results = []
     for laptop in LAPTOP_BENCHMARK:
-        model = laptop["model_number"].casefold()
+        model = _normalized_text(laptop["model_number"])
         candidates = [
             item for item in predicted_observations
             if isinstance(item, dict)
             and isinstance(item.get("model_number"), str)
-            and item["model_number"].casefold() == model
+            and (
+                _normalized_text(item["model_number"]) == model
+                or model in _normalized_text(item["model_number"])
+            )
         ]
         field_results = {}
         for field in BENCHMARK_FIELDS:
