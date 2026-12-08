@@ -80,9 +80,9 @@ def test_web_extract_rejects_non_public_or_non_http_urls(url):
         tools.web_extract([url])
 
 
-def test_web_extract_rejects_more_than_five_urls():
-    with pytest.raises(ValueError, match="between 1 and 5"):
-        tools.web_extract([f"https://example.com/{i}" for i in range(6)])
+def test_web_extract_rejects_more_than_ten_urls():
+    with pytest.raises(ValueError, match="between 1 and 10"):
+        tools.web_extract([f"https://example.com/{i}" for i in range(11)])
 
 
 def test_web_extract_requires_api_key(monkeypatch):
@@ -170,3 +170,91 @@ def test_laptop_source_search_rejects_unknown_manufacturer():
 def test_laptop_source_search_is_registered_and_allowed():
     assert "laptop_source_search" in tools.TOOLS
     assert security.get_tool_policy("laptop_source_search")["permission"] == "allow"
+
+
+
+def test_laptop_source_search_batch_searches_three_models_and_caps_each_role():
+    calls = []
+
+    def fake_search(model, brand):
+        calls.append((model, brand))
+        return {
+            "model": model,
+            "brand": brand,
+            "research_by_role": [
+                {
+                    "source_role": role,
+                    "candidate_count": 3,
+                    "results": [
+                        {"url": url, "title": f"{model} {role} {i}", "snippet": "source"}
+                        for i, url in enumerate(urls)
+                    ],
+                }
+                for role, urls in [
+                    ("official", [
+                        "https://www.asus.com/specs/1",
+                        "https://www.asus.com/specs/2",
+                        "https://www.asus.com/specs/3",
+                    ]),
+                    ("independent_review", [
+                        "https://www.notebookcheck.net/review/1",
+                        "https://www.notebookcheck.net/review/2",
+                        "https://www.notebookcheck.net/review/3",
+                    ]),
+                    ("price", [
+                        "https://www.amazon.in/product/1",
+                        "https://www.amazon.in/product/2",
+                        "https://www.amazon.in/product/3",
+                    ]),
+                ]
+            ],
+        }
+
+    monkeypatch.setattr(tools, "laptop_source_search", fake_search)
+    result = tools.laptop_source_search_batch([
+        {"model": "ASUS TUF A15", "brand": "asus"},
+        {"model": "Lenovo LOQ 15", "brand": "lenovo"},
+        {"model": "Acer Nitro V16", "brand": "acer"},
+    ])
+
+    assert len(calls) == 3
+    assert result["candidate_count"] == 3
+    assert result["completed_candidate_searches"] == 3
+    assert len(result["candidates"]) == 3
+    assert all(
+        len(bucket["results"]) == 2
+        for candidate in result["candidates"]
+        for bucket in candidate["research_by_role"]
+    )
+
+
+def test_laptop_source_search_batch_requires_exactly_three_unique_candidates():
+    with pytest.raises(ValueError, match="exactly three"):
+        tools.laptop_source_search_batch([
+            {"model": "ASUS TUF A15", "brand": "asus"},
+            {"model": "Lenovo LOQ 15", "brand": "lenovo"},
+        ])
+    with pytest.raises(ValueError, match="unique"):
+        tools.laptop_source_search_batch([
+            {"model": "ASUS TUF A15", "brand": "asus"},
+            {"model": "ASUS TUF A15", "brand": "asus"},
+            {"model": "Acer Nitro V16", "brand": "acer"},
+        ])
+
+
+def test_laptop_source_search_batch_is_registered_and_retry_safe():
+    assert "laptop_source_search_batch" in tools.TOOLS
+    assert any(
+        item["name"] == "laptop_source_search_batch"
+        for item in tools.list_tools()
+    )
+    assert security.get_tool_policy("laptop_source_search_batch")["permission"] == "allow"
+    assert security.get_tool_policy("laptop_source_search_batch")["retry_safe"] is True
+
+
+def test_laptop_source_search_batch_argument_schema_is_exact():
+    with pytest.raises(ValueError, match="exactly candidates"):
+        tools._validate_tool_arguments(
+            "laptop_source_search_batch",
+            {"candidates": [], "brand": "asus"},
+        )
