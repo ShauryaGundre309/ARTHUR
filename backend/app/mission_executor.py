@@ -1144,8 +1144,8 @@ def _is_synthesis_step(
         return False
     text = f"{step.get('title', '')} {step.get('description', '')}".casefold()
     return bool(re.search(
-        r"\\b(recommend(?:ation)?|synthesi[sz]e|synthesis|summari[sz]e|summary|"
-        r"final answer|final report|conclusion|conclude|write the report)\\b",
+        r"\b(recommend(?:ation)?|synthesi[sz]e|synthesis|summari[sz]e|summary|"
+        r"final answer|final report|conclusion|conclude|write the report)\b",
         text,
     ))
 
@@ -1201,7 +1201,7 @@ def _synthesize_from_context(
 
     # Citation allowlist: synthesis may cite only URLs actually present in saved evidence.
     evidence_urls = set(re.findall(
-        r"https?://[^\\s\\\"'<>]+",
+        r"""https?://[^\s"'<>]+""",
         context,
     ))
     normalized_sources: list[dict[str, Any]] = []
