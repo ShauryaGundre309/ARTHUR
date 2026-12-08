@@ -93,17 +93,20 @@ def normalize_observations(
                 raise ValueError("Price observation must be a positive INR amount.")
         elif role == "price":
             raise ValueError("Retailer price sources cannot establish technical specs.")
+        # source_date is optional descriptive metadata; retrieval time is used
+        # for freshness. A malformed date must not discard otherwise valid,
+        # source-grounded specifications. Treat unparseable dates as unknown.
         observed_date = item.get("source_date")
         parsed_date = None
-        if observed_date is not None:
-            if not isinstance(observed_date, str):
-                raise ValueError("source_date must be an ISO date string or null.")
+        if isinstance(observed_date, str) and observed_date.strip():
             try:
-                parsed_date = datetime.fromisoformat(observed_date.replace("Z", "+00:00"))
+                parsed_date = datetime.fromisoformat(
+                    observed_date.strip().replace("Z", "+00:00")
+                )
                 if parsed_date.tzinfo is None:
                     parsed_date = parsed_date.replace(tzinfo=timezone.utc)
-            except ValueError as exc:
-                raise ValueError("source_date must be a valid ISO date.") from exc
+            except ValueError:
+                parsed_date = None
         normalized.append({
             "record_id": f"OBS-{index + 1:04d}",
             "laptop_name": laptop.strip(),
