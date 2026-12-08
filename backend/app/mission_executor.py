@@ -1562,14 +1562,32 @@ def _synthesize_from_context(
                 "Laptop research quality gate failed; no recommendation was generated. "
                 + " ".join(quality_gate["blockers"][:12])
             )
-        context = json.dumps({"structured_evidence_records": structured_records,
-                              "quality_gate": quality_gate}, ensure_ascii=False, default=str)
+        supporting_sources = quality_gate.get("supporting_sources", [])
+        context = json.dumps({
+            "structured_evidence_records": structured_records,
+            "quality_gate": quality_gate,
+            "supporting_official_gpu_software_sources": supporting_sources,
+        }, ensure_ascii=False, default=str)
+        evidence_urls = {
+            item["source_url"] for item in structured_records
+            if isinstance(item.get("source_url"), str)
+        }
+        evidence_urls.update(
+            item["url"] for item in supporting_sources
+            if isinstance(item, dict) and isinstance(item.get("url"), str)
+        )
     else:
         context = json.dumps(completed_context, ensure_ascii=False, default=str)
+        evidence_urls = set(re.findall(r"""https?://[^\s"'<>]+""", context))
+
+    # Never truncate serialized JSON: doing so can produce apparently valid but
+    # incomplete evidence. Fail closed and ask the planner to reduce source volume.
     context_limit = 15000 if cloud_ai_enabled() else 24000
     if len(context) > context_limit:
-        context = context[:context_limit] + " [CONTEXT TRUNCATED]"
-    evidence_urls = set(re.findall(r"""https?://[^\s"'<>]+""", context))
+        raise MissionExecutionError(
+            "The saved research evidence exceeds the safe synthesis context limit. "
+            "Reduce source count or extract shorter source pages; evidence was not silently truncated."
+        )
 
     if "official" in goal_text and "independent" in goal_text:
         source_types = {
@@ -1601,8 +1619,11 @@ def _synthesize_from_context(
                 "Return one JSON object with exactly these fields: answer (non-empty string), "
                 "sources_used (array of objects with url and supported_claims fields), "
                 "limitations (array of strings), and claims (array of objects with text "
-                "and record_ids). For laptop research, use ONLY structured evidence records; "
-                "every factual claim must cite existing record_ids. Never invent record IDs. "
+                "and record_ids). For laptop research, technical specification and price "
+                "claims must cite structured observation record IDs. GPU framework claims "
+                "may cite document IDs from the extracted official GPU software sources. "
+                "Search snippets are not evidence and must not be used to claim compatibility. "
+                "Every factual claim must cite valid record IDs. Never invent record IDs. "
                 "Every sources_used.url MUST exactly match "
                 "a URL in the supplied evidence. Do not create URLs. Keep the answer "
                 "directly responsive to the mission goal and current step."
@@ -1634,6 +1655,10 @@ def _synthesize_from_context(
         raise MissionExecutionError("Mission synthesis returned invalid claim references.")
     if laptop_research:
         valid_ids = {item["record_id"] for item in structured_records}
+        valid_ids.update(
+            item["document_id"] for item in supporting_sources
+            if isinstance(item, dict) and isinstance(item.get("document_id"), str)
+        )
         if not claims:
             raise MissionExecutionError("Laptop synthesis must cite evidence record IDs for factual claims.")
         for claim in claims:
@@ -1673,8 +1698,18 @@ def _synthesize_from_context(
         "sources_used": normalized_sources,
         "limitations": [item.strip()[:1000] for item in limitations[:20]],
         "claims": claims[:100],
-        **({"quality_gate": quality_gate, "structured_evidence_records": structured_records}
-           if laptop_research else {}),
+        **({
+            "quality_gate": quality_gate,
+            "structured_evidence_records": structured_records,
+            "supporting_sources": [
+                {
+                    "document_id": item["document_id"],
+                    "url": item["url"],
+                    "source_role": item["source_role"],
+                }
+                for item in supporting_sources if isinstance(item, dict)
+            ],
+        } if laptop_research else {}),
     }
 
 
