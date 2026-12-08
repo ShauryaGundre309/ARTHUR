@@ -85,6 +85,81 @@ def _display_value(value: Any) -> str | None:
     return None if _is_nullish(cleaned) else cleaned[:240]
 
 
+
+def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
+    """Require the candidate value to be visibly supported by this exact page."""
+    text = source_text.casefold()
+    compact_text = _compact(source_text)
+
+    if field in {"cpu", "gpu"}:
+        candidate = _compact(str(value))
+        return bool(candidate and candidate in compact_text)
+
+    if field == "storage":
+        expected = _numeric_value(value)
+        if expected is None:
+            return False
+        expected_text = str(value).casefold()
+        unit_match = re.search(r"(\\d+(?:\\.\\d+)?)\\s*(tb|gb)", expected_text)
+        if not unit_match:
+            return False
+        amount = float(unit_match.group(1))
+        unit = unit_match.group(2)
+        expected_gb = amount * 1024 if unit == "tb" else amount
+        for match in re.finditer(r"(\\d+(?:\\.\\d+)?)\\s*(tb|gb)", text):
+            amount_seen = float(match.group(1))
+            unit_seen = match.group(2)
+            seen_gb = amount_seen * 1024 if unit_seen == "tb" else amount_seen
+            if seen_gb == expected_gb:
+                nearby = text[max(0, match.start() - 100):match.end() + 100]
+                if any(term in nearby for term in ("ssd", "storage", "solid state", "nvme", "m.2", "drive")):
+                    return True
+        return False
+
+    if field == "display":
+        resolution, refresh = (None, None)
+        if isinstance(value, str):
+            resolution_match = re.search(r"(\\d{3,4})\\s*[x×]\\s*(\\d{3,4})", value.casefold())
+            if resolution_match:
+                resolution = (
+                    int(resolution_match.group(1)),
+                    int(resolution_match.group(2)),
+                )
+            refresh_match = re.search(r"(\\d{2,3})\\s*hz", value.casefold())
+            refresh = int(refresh_match.group(1)) if refresh_match else None
+        if resolution is None or refresh is None:
+            return False
+        resolution_in_source = bool(re.search(
+            rf"\\b{resolution[0]}\\s*[x×]\\s*{resolution[1]}\\b", text
+        ))
+        refresh_in_source = bool(re.search(rf"\\b{refresh}\\s*hz\\b", text))
+        return resolution_in_source and refresh_in_source
+
+    if field in {"vram_gb", "ram_gb", "battery_wh", "price_inr"}:
+        number = _numeric_value(value)
+        if number is None:
+            return False
+        number_text = re.escape(str(int(number)) if float(number).is_integer() else str(number))
+        if field == "vram_gb":
+            labels = r"(?:graphics memory|video memory|gpu memory|vram)"
+            unit = r"\\s*gb"
+        elif field == "ram_gb":
+            labels = r"(?:standard memory|system memory|installed memory|memory configuration|\\bram\\b)"
+            unit = r"\\s*gb"
+        elif field == "battery_wh":
+            labels = r"(?:battery(?: information| capacity| energy)?|battery life)"
+            unit = r"\\s*wh"
+        else:
+            labels = r"(?:price|mrp|selling price|\\binr\\b|₹|\\brs\\.?\\b)"
+            unit = ""
+        patterns = (
+            rf"{labels}.{{0,140}}?{number_text}{unit}",
+            rf"{number_text}{unit}.{{0,140}}?{labels}",
+        )
+        return any(re.search(pattern, text, re.IGNORECASE | re.DOTALL) for pattern in patterns)
+
+    return False
+
 def _normalize_field_value(field: str, value: Any) -> Any:
     if _is_nullish(value) or isinstance(value, bool):
         return None
@@ -218,6 +293,10 @@ def extract_source_observations(
             if normalized_value is None:
                 rejected_field_count += 1
                 failure_reasons[f"{field} value was invalid or incomplete"] += 1
+                continue
+            if not _source_supports_value(field, normalized_value, content[:max_source_chars]):
+                rejected_field_count += 1
+                failure_reasons[f"{field} value was not explicitly supported by its cited source"] += 1
                 continue
             observation = {
                 "laptop_name": laptop_name,
