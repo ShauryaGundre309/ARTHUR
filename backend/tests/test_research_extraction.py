@@ -196,3 +196,20 @@ def test_extraction_accepts_inr_currency_code_after_price():
     assert len(records) == 1
     assert records[0]["value"] == 109990
     assert diagnostics["rejected_observation_count"] == 0
+
+
+
+def test_extraction_rejects_generic_cpu_or_gpu_without_model_identifier():
+    source = _source("https://www.lenovo.com/specs")
+    records, diagnostics = extract_source_observations(
+        [source],
+        lambda _messages: {
+            "model_identifier": "83DV01BHIN",
+            "specs": {
+                "cpu": "Intel Core processor",
+                "gpu": "Integrated graphics",
+            },
+        },
+    )
+    assert records == []
+    assert diagnostics["rejected_observation_count"] == 2
