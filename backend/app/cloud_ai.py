@@ -22,6 +22,69 @@ OUTPUT_USD_PER_MILLION = 10.00
 MAX_PROMPT_CHARS = 24000
 MAX_OUTPUT_TOKENS = 1800
 
+OUTPUT_SCHEMAS = {
+    "verification": {
+        "name": "arthur_research_verification",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "verdict": {
+                    "type": "string",
+                    "enum": ["verified", "not_verified", "uncertain"],
+                },
+                "reason": {"type": "string"},
+            },
+            "required": ["verdict", "reason"],
+            "additionalProperties": False,
+        },
+    },
+    "synthesis": {
+        "name": "arthur_mission_synthesis",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "answer": {"type": "string"},
+                "sources_used": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "url": {"type": "string"},
+                            "supported_claims": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
+                        },
+                        "required": ["url", "supported_claims"],
+                        "additionalProperties": False,
+                    },
+                },
+                "limitations": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "claims": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "text": {"type": "string"},
+                            "record_ids": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
+                        },
+                        "required": ["text", "record_ids"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["answer", "sources_used", "limitations", "claims"],
+            "additionalProperties": False,
+        },
+    },
+}
+
 
 class CloudAIError(RuntimeError):
     """A cloud reasoning request was blocked or failed safely."""
@@ -183,7 +246,19 @@ def request_json(messages: list[dict[str, str]], *, purpose: str) -> dict:
             "Cloud reasoning input is too large for the configured safe limit."
         )
     request_id, _reserve_amount = _reserve(
-        purpose, model, len(prompt), monthly_budget, per_call_budget
+        purpose, model, len(prompt.encode("utf-8")), monthly_budget, per_call_budget
+    )
+    schema = OUTPUT_SCHEMAS.get(purpose)
+    response_format = (
+        {
+            "type": "json_schema",
+            "json_schema": {
+                "name": schema["name"],
+                "strict": True,
+                "schema": schema["schema"],
+            },
+        }
+        if schema else {"type": "json_object"}
     )
     usage = None
     request_attempted = False
@@ -198,7 +273,7 @@ def request_json(messages: list[dict[str, str]], *, purpose: str) -> dict:
             json={
                 "model": model,
                 "messages": messages,
-                "response_format": {"type": "json_object"},
+                "response_format": response_format,
                 "max_completion_tokens": MAX_OUTPUT_TOKENS,
             },
             timeout=120.0,
