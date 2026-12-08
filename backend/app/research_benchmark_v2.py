@@ -88,6 +88,10 @@ def score_research_benchmark_v2(
     attribution = {"correct": 0, "wrong": 0, "unknown": 0}
     unsupported_claims = 0
     candidate_reports = []
+    known_candidate_keys = {_norm(c["benchmark_id"]) for c in benchmark["candidates"]}
+    for item in observations:
+        if not isinstance(item, dict) or _norm(item.get("candidate_key")) not in known_candidate_keys:
+            unsupported_claims += 1
 
     for candidate in benchmark["candidates"]:
         key = candidate["benchmark_id"]
