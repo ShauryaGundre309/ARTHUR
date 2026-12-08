@@ -165,6 +165,7 @@ def score_laptop_benchmark(predicted_observations: list[dict[str, Any]]) -> dict
             "benchmark_id": laptop["benchmark_id"],
             "laptop_name": laptop["laptop_name"],
             "model_number": laptop["model_number"],
+            "sources": laptop["sources"],
             "fields": field_results,
         })
     total = sum(counts.values())
