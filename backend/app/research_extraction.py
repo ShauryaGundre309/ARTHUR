@@ -1,0 +1,253 @@
+"""Per-source structured extraction for ARTHUR research.
+
+Each source is sent to the local model independently. Trusted source metadata
+(URL, role, candidate association) is injected by Python, never assigned by the
+model. Missing values remain missing; null-like strings are not evidence.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from typing import Any, Callable
+
+from app.research_evidence import normalize_observations
+
+SPEC_FIELDS = (
+    "cpu", "gpu", "vram_gb", "ram_gb", "storage", "display", "battery_wh",
+)
+NUMERIC_FIELDS = {"vram_gb", "ram_gb", "battery_wh", "price_inr"}
+NULL_STRINGS = {
+    "", "null", "none", "n/a", "na", "unknown", "not known",
+    "not available", "unavailable", "not specified", "unspecified",
+    "not mentioned", "not found", "cannot determine", "nil", "[]", "{}",
+}
+MAX_SOURCE_CHARS = 6000
+
+
+def _compact(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+
+
+def _identifier_in_source(identifier: str, source_text: str) -> bool:
+    """Allow harmless punctuation/spacing differences, not loose fuzzy matches."""
+    key = _compact(identifier)
+    source = _compact(source_text)
+    if len(key) < 4:
+        return False
+    if key in source:
+        return True
+    tokens = [token.casefold() for token in re.findall(r"[A-Za-z0-9]+", identifier)]
+    tokens = [token for token in tokens if len(token) >= 3]
+    if not tokens:
+        return False
+    source_tokens = {token.casefold() for token in re.findall(r"[A-Za-z0-9]+", source_text)}
+    return len(tokens) >= 2 and all(token in source_tokens for token in tokens)
+
+
+def _is_nullish(value: Any) -> bool:
+    return value is None or (
+        isinstance(value, str) and value.strip().casefold() in NULL_STRINGS
+    )
+
+
+def _numeric_value(value: Any) -> int | float | None:
+    if _is_nullish(value) or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value if value >= 0 else None
+    if not isinstance(value, str):
+        return None
+    text = value.replace(",", "")
+    match = re.search(r"\d+(?:\.\d+)?", text)
+    if not match:
+        return None
+    number = float(match.group())
+    return int(number) if number.is_integer() else number
+
+
+def _display_value(value: Any) -> str | None:
+    if _is_nullish(value):
+        return None
+    if isinstance(value, dict):
+        resolution = value.get("resolution")
+        refresh = value.get("refresh_rate_hz")
+        parts = []
+        if isinstance(resolution, str) and not _is_nullish(resolution):
+            parts.append(resolution.strip())
+        refresh_number = _numeric_value(refresh)
+        if refresh_number is not None:
+            parts.append(f"{refresh_number:g}Hz")
+        return " ".join(parts) or None
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return None if _is_nullish(cleaned) else cleaned[:240]
+
+
+def _normalize_field_value(field: str, value: Any) -> Any:
+    if _is_nullish(value) or isinstance(value, bool):
+        return None
+    if field == "display":
+        return _display_value(value)
+    if field in NUMERIC_FIELDS:
+        return _numeric_value(value)
+    if not isinstance(value, str):
+        return None
+    cleaned = re.sub(r"\s+", " ", value).strip()
+    if _is_nullish(cleaned) or len(cleaned) > 300:
+        return None
+    return cleaned
+
+
+def extract_source_observations(
+    sources: list[dict[str, Any]],
+    model_call: Callable[[list[dict[str, str]]], dict[str, Any]],
+    *,
+    max_source_chars: int = MAX_SOURCE_CHARS,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Extract one source per model call and validate every field independently.
+
+    Expected source keys: url, source_type, source_id, content, candidate_key,
+    candidate_name. source_type/source_id/candidate metadata are trusted inputs.
+    """
+    records: list[dict[str, Any]] = []
+    failure_reasons: Counter[str] = Counter()
+    raw_field_count = 0
+    rejected_field_count = 0
+    attempted = 0
+    succeeded = 0
+
+    for source in sources:
+        if not isinstance(source, dict):
+            failure_reasons["source entry was not an object"] += 1
+            continue
+        url = source.get("url")
+        content = source.get("content")
+        role = source.get("source_type")
+        source_id = source.get("source_id") or f"SRC-{attempted + 1:04d}"
+        candidate_key = source.get("candidate_key")
+        candidate_name = source.get("candidate_name")
+        if not isinstance(url, str) or not isinstance(content, str) or not content.strip():
+            failure_reasons["source URL or extracted text was missing"] += 1
+            continue
+        if role not in {"official", "independent_review", "price"}:
+            failure_reasons["source domain did not have an approved evidence role"] += 1
+            continue
+
+        attempted += 1
+        price_only = role == "price"
+        allowed_fields = ["price_inr"] if price_only else list(SPEC_FIELDS)
+        system_prompt = (
+            "You are a strict source-page fact extractor. You receive exactly ONE "
+            "source page. Do not use prior knowledge or other sources. Extract only "
+            "facts literally supported by this page. Return one JSON object with exactly "
+            "these keys: laptop_name, model_identifier, source_date, specs. "
+            "model_identifier must be an exact model/SKU/platform identifier printed "
+            "in this page; use JSON null when none is present. Never copy the target "
+            "candidate name into model_identifier unless that name itself appears in "
+            "the page. source_date must be YYYY-MM-DD only when the page explicitly "
+            "states a publication/updated date; otherwise JSON null. specs must be "
+            "an object with keys cpu, gpu, vram_gb, ram_gb, storage, display, "
+            "battery_wh, price_inr. Use JSON null for every absent field, never the "
+            "strings 'null', 'unknown', or 'N/A'. Numeric fields must be numbers, "
+            "not strings with units. For display, return an object with resolution "
+            "and refresh_rate_hz; if either component is absent, set that component "
+            "to null. Do not infer a refresh rate from a resolution or vice versa. "
+            "Do not invent, estimate, or fill gaps. The source role is "
+            + role + ". This extraction may use only these fields: "
+            + ", ".join(allowed_fields) + ". Set every other field to null."
+        )
+        user_payload = {
+            "source_id": str(source_id),
+            "source_url": url,
+            "source_role": role,
+            "target_candidate_name_for_disambiguation_only": (
+                candidate_name if isinstance(candidate_name, str) else None
+            ),
+            "source_page_text": content[:max_source_chars],
+        }
+        try:
+            extracted = model_call([
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+            ])
+        except Exception as exc:
+            failure_reasons[f"model extraction failed: {type(exc).__name__}"] += 1
+            continue
+        if not isinstance(extracted, dict) or not isinstance(extracted.get("specs"), dict):
+            failure_reasons["model response omitted the specs object"] += 1
+            continue
+
+        source_identifier = extracted.get("model_identifier")
+        if not isinstance(source_identifier, str) or not source_identifier.strip():
+            source_identifier = None
+        source_identifier = source_identifier.strip() if source_identifier else None
+        if source_identifier and not _identifier_in_source(source_identifier, content):
+            failure_reasons["model identifier was not present in its individual source"] += 1
+            source_identifier = None
+        if not source_identifier and isinstance(candidate_name, str) and _identifier_in_source(candidate_name, content):
+            source_identifier = candidate_name.strip()
+        if not source_identifier:
+            failure_reasons["no source-grounded model identifier"] += 1
+            continue
+
+        laptop_name = (
+            candidate_name.strip()
+            if isinstance(candidate_name, str) and candidate_name.strip()
+            and _identifier_in_source(candidate_name, content)
+            else source_identifier
+        )
+        source_map = {
+            url: {
+                "source_type": role,
+                "source_id": str(source_id),
+                "source_text": content[:max_source_chars],
+                **({"candidate_key": candidate_key} if isinstance(candidate_key, str) and candidate_key.strip() else {}),
+                "candidate_name": laptop_name,
+            }
+        }
+        specs = extracted["specs"]
+        source_had_accepted_field = False
+        for field in allowed_fields:
+            value = specs.get(field)
+            if _is_nullish(value):
+                continue
+            raw_field_count += 1
+            normalized_value = _normalize_field_value(field, value)
+            if normalized_value is None:
+                rejected_field_count += 1
+                failure_reasons[f"{field} value was invalid or incomplete"] += 1
+                continue
+            observation = {
+                "laptop_name": laptop_name,
+                "model_number": source_identifier,
+                "field": field,
+                "value": normalized_value,
+                "source_url": url,
+                "source_date": extracted.get("source_date"),
+            }
+            try:
+                normalized = normalize_observations([observation], source_map)
+            except (TypeError, ValueError) as exc:
+                rejected_field_count += 1
+                failure_reasons[str(exc)] += 1
+                continue
+            records.extend(normalized)
+            source_had_accepted_field = True
+        if source_had_accepted_field:
+            succeeded += 1
+        else:
+            failure_reasons["source yielded no valid supported specifications"] += 1
+
+    for index, record in enumerate(records, start=1):
+        record["record_id"] = f"OBS-{index:04d}"
+
+    return records, {
+        "sources_attempted": attempted,
+        "sources_with_observations": succeeded,
+        "raw_observation_count": raw_field_count,
+        "accepted_observation_count": len(records),
+        "rejected_observation_count": rejected_field_count,
+        "failure_reasons": dict(failure_reasons),
+    }
