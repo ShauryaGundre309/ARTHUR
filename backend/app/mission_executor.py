@@ -1265,8 +1265,9 @@ def _synthesize_from_context(
                               "quality_gate": quality_gate}, ensure_ascii=False, default=str)
     else:
         context = json.dumps(completed_context, ensure_ascii=False, default=str)
-    if len(context) > 24000:
-        context = context[:24000] + " [CONTEXT TRUNCATED]"
+    context_limit = 15000 if cloud_ai_enabled() else 24000
+    if len(context) > context_limit:
+        context = context[:context_limit] + " [CONTEXT TRUNCATED]"
     evidence_urls = set(re.findall(r"""https?://[^\s"'<>]+""", context))
 
     if "official" in goal_text and "independent" in goal_text:
@@ -1890,6 +1891,10 @@ def _verify_result(
 
     )[:MAX_RESULT_CHARS]
 
+    earlier_context = json.dumps(
+        completed_context, ensure_ascii=False, default=str
+    )[:3000]
+
 
 
     verifier_messages = [
@@ -1925,7 +1930,7 @@ def _verify_result(
                     },
                     "tool_used": tool_name,
                     "actual_tool_evidence": evidence,
-                    "earlier_completed_results": completed_context,
+                    "earlier_completed_results": earlier_context,
                 },
                 ensure_ascii=False,
             ),
