@@ -37,12 +37,12 @@ def test_benchmark_reports_wrong_unknown_accuracy_and_coverage_separately():
     predictions = [
         item for item in predictions
         if not (
-            item["model_number"] == "83DV01BHIN"
+            item["model_number"] == "83DV00FXUS"
             and item["field"] == "gpu"
         )
     ]
     predictions.append({
-        "model_number": "83DV01BHIN",
+        "model_number": "83DV00FXUS",
         "field": "cpu",
         "value": "Intel Core i5-13450HX",
     })
@@ -57,7 +57,7 @@ def test_benchmark_reports_wrong_unknown_accuracy_and_coverage_separately():
 def test_benchmark_marks_invented_live_price_as_wrong():
     predictions = _perfect_predictions()
     predictions.append({
-        "model_number": "83DV01BHIN",
+        "model_number": "83DV00FXUS",
         "field": "price_inr",
         "value": 111990,
     })
@@ -77,7 +77,7 @@ def test_empty_extraction_has_no_accuracy_and_zero_coverage():
 
 def test_display_requires_both_resolution_and_refresh_rate():
     partial = [{
-        "model_number": "83DV01BHIN",
+        "model_number": "83DV00FXUS",
         "field": "display",
         "value": "1920x1080",
     }]
@@ -92,7 +92,7 @@ def test_display_requires_both_resolution_and_refresh_rate():
 
 def test_display_resolution_and_refresh_rate_are_compared_as_a_compound_spec():
     predictions = [{
-        "model_number": "83DV01BHIN",
+        "model_number": "83DV00FXUS",
         "field": "display",
         "value": "15.6-inch FHD (1920x1080) 144Hz IPS",
     }]
@@ -102,7 +102,7 @@ def test_display_resolution_and_refresh_rate_are_compared_as_a_compound_spec():
 
 def test_null_like_strings_are_not_scored_as_wrong_specifications():
     predictions = [{
-        "model_number": "83DV01BHIN",
+        "model_number": "83DV00FXUS",
         "field": "battery_wh",
         "value": "null",
     }]
@@ -114,10 +114,10 @@ def test_null_like_strings_are_not_scored_as_wrong_specifications():
 def test_benchmark_uses_trusted_candidate_key_when_source_identifiers_differ():
     predictions = [{
         "candidate_key": "lenovo-loq-15irx9",
-        "model_number": "83DV01BHIN",
+        "model_number": "83DV00FXUS",
         "field": "cpu",
         "value": "Intel Core i7-13650HX",
-        "source_url": "https://psref.lenovo.com/Detail/LOQ_15IRX9?M=83DV01BHIN",
+        "source_url": "https://psref.lenovo.com/Detail/LOQ_15IRX9?M=83DV00FXUS",
         "source_role": "official",
     }]
     result = score_laptop_benchmark(predictions)
