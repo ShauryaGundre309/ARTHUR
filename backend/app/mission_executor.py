@@ -1828,6 +1828,32 @@ def _select_action(
 
     """Choose one registered tool using the goal and previous results."""
 
+    if _is_laptop_research_goal(mission.get("goal", "")):
+        step_title = str(step.get("title", "")).casefold()
+        if step_title == "extract nine candidate-specific evidence pages":
+            urls = _extract_laptop_urls_for_all_candidates(completed_context)
+            return {"tool": "web_extract", "arguments": {"urls": urls}}
+        if step_title == "research gpu compute and ai/ml software compatibility":
+            return {
+                "tool": "web_search",
+                "arguments": {
+                    "query": (
+                        "official NVIDIA CUDA GPU compatibility and supported GPU list "
+                        "for laptop GeForce RTX GPUs; official PyTorch CUDA version and "
+                        "installation compatibility; official AMD ROCm supported GPUs "
+                        "and PyTorch ROCm compatibility"
+                    )
+                },
+            }
+        if step_title == "extract official gpu compatibility documentation":
+            urls = _extract_gpu_compatibility_urls(completed_context)
+            if not urls:
+                raise MissionExecutionError(
+                    "No official NVIDIA, AMD, or PyTorch compatibility documentation "
+                    "was found in the preceding GPU software search."
+                )
+            return {"tool": "web_extract", "arguments": {"urls": urls[:3]}}
+
     tools = list_tools()
 
 
