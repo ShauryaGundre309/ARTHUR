@@ -579,3 +579,76 @@ def test_verifier_fails_closed_when_retry_is_still_invalid(monkeypatch):
 
     assert len(calls) == 2
 
+
+
+def test_ollama_json_requests_larger_context_and_parses_object(monkeypatch):
+    captured = {}
+    request = mission_executor.httpx.Request(
+        "POST", "http://127.0.0.1:11434/api/chat"
+    )
+    response = mission_executor.httpx.Response(
+        200,
+        json={
+            "message": {
+                "content": '{"verdict":"verified","reason":"Evidence supports the step."}'
+            }
+        },
+        request=request,
+    )
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return response
+
+    monkeypatch.setattr(mission_executor.httpx, "post", fake_post)
+
+    result = mission_executor._ollama_json(
+        [{"role": "user", "content": "Check the evidence."}]
+    )
+
+    assert result["verdict"] == "verified"
+    assert captured["json"]["options"]["num_ctx"] == 8192
+    assert captured["json"]["format"] == "json"
+
+
+def test_ollama_json_reports_malformed_model_content_safely(monkeypatch):
+    request = mission_executor.httpx.Request(
+        "POST", "http://127.0.0.1:11434/api/chat"
+    )
+    response = mission_executor.httpx.Response(
+        200,
+        json={"message": {"content": "not-json"}},
+        request=request,
+    )
+    monkeypatch.setattr(
+        mission_executor.httpx, "post", lambda *_args, **_kwargs: response
+    )
+
+    with pytest.raises(
+        mission_executor.MissionExecutionError,
+        match=r"model output was not valid JSON \(content_length=8\)",
+    ):
+        mission_executor._ollama_json(
+            [{"role": "user", "content": "Check the evidence."}]
+        )
+
+
+def test_ollama_json_distinguishes_empty_model_content(monkeypatch):
+    request = mission_executor.httpx.Request(
+        "POST", "http://127.0.0.1:11434/api/chat"
+    )
+    response = mission_executor.httpx.Response(
+        200, json={"message": {"content": ""}}, request=request
+    )
+    monkeypatch.setattr(
+        mission_executor.httpx, "post", lambda *_args, **_kwargs: response
+    )
+
+    with pytest.raises(
+        mission_executor.MissionExecutionError,
+        match="empty or non-text model content",
+    ):
+        mission_executor._ollama_json(
+            [{"role": "user", "content": "Check the evidence."}]
+        )
