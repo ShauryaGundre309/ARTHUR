@@ -135,3 +135,19 @@ def test_quality_gate_flags_conflicting_values():
     )
     assert result["passed"] is False
     assert "vram_gb" in result["laptops"][0]["conflicting_fields"]
+
+
+def test_normalize_treats_malformed_optional_source_date_as_unknown():
+    items = _observations()
+    items[0]["source_date"] = "Published sometime in 2024"
+    items[1]["source_date"] = "not-a-date"
+    items[2]["source_date"] = 2026
+    records = normalize_observations(
+        items,
+        _source_map(),
+        datetime(2026, 12, 8, tzinfo=timezone.utc),
+    )
+    assert records[0]["source_date"] is None
+    assert records[1]["source_date"] is None
+    assert records[2]["source_date"] is None
+    assert len(records) == len(items)
