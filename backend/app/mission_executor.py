@@ -1612,7 +1612,7 @@ def _extract_structured_laptop_evidence(
     records, diagnostics = extract_source_observations(
         sources,
         _ollama_json,
-        max_source_chars=6000,
+        max_source_chars=12000,
     )
     if not records:
         summary = "; ".join(
