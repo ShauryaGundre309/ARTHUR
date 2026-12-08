@@ -1159,6 +1159,8 @@ def _synthesize_from_context(
     context = json.dumps(completed_context, ensure_ascii=False, default=str)
     if len(context) > 24000:
         context = context[:24000] + " [CONTEXT TRUNCATED]"
+    # Validate the evidence BEFORE invoking the model. A synthesis prompt is not
+    # an enforcement boundary: inadequate evidence must never reach generation.
     result = _ollama_json([
         {
             "role": "system",
