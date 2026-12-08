@@ -534,6 +534,85 @@ def _normalize_explicit_research_requirements(
     return normalized
 
 
+
+def _build_laptop_research_workflow(goal: str) -> list[dict[str, Any]]:
+    """Use a deterministic tool sequence for AI/ML laptop research missions."""
+    shared = [
+        "Use only candidate names and URLs actually returned by prior web search results. "
+        "Do not invent products, model numbers, prices, specifications, or citations."
+    ]
+    return [
+        {
+            "title": "Discover three suitable laptop candidates",
+            "description": (
+                "Use web_search to identify exactly three distinct laptop models available "
+                "in India that satisfy the user's stated budget and use case. Candidate model "
+                "names and manufacturers must be copied from actual result titles or snippets. "
+                "Prefer current, relevant models; note when the search result does not establish "
+                "price or exact configuration. " + " ".join(shared)
+            ),
+            "depends_on": [],
+        },
+        {
+            "title": "Search official, independent-review, and retailer sources for all candidates",
+            "description": (
+                "Use laptop_source_search_batch exactly once with three candidates from the "
+                "preceding web_search results. For each candidate obtain separate official "
+                "manufacturer specification, independent-review, and Indian retailer-price "
+                "buckets. Do not use retailer pages as manufacturer specifications or reviews. "
+                + " ".join(shared)
+            ),
+            "depends_on": [1],
+        },
+        {
+            "title": "Extract nine candidate-specific evidence pages",
+            "description": (
+                "Use web_extract with exactly nine distinct URLs: one official specification "
+                "page, one independent review, and one Indian retailer price page for each of "
+                "the three candidates. Select URLs only from the matching role buckets returned "
+                "by laptop_source_search_batch. This extraction step must preserve all three "
+                "candidate-to-source associations. " + " ".join(shared)
+            ),
+            "depends_on": [1, 2],
+        },
+        {
+            "title": "Research GPU compute and AI/ML software compatibility",
+            "description": (
+                "Use web_search to investigate the exact GPU models found in the extracted "
+                "laptop evidence. Prioritize official NVIDIA CUDA and PyTorch documentation "
+                "for NVIDIA GPUs, and AMD ROCm/PyTorch documentation for AMD GPUs. Search for "
+                "framework support, driver/software compatibility, and known limitations. "
+                "Treat search snippets as leads only; do not claim compatibility is verified "
+                "until official pages are extracted."
+            ),
+            "depends_on": [1, 2, 3],
+        },
+        {
+            "title": "Extract official GPU compatibility documentation",
+            "description": (
+                "Use web_extract to inspect up to three official GPU software-compatibility "
+                "pages discovered in the preceding search. Use only NVIDIA, AMD, or PyTorch "
+                "official documentation. Do not substitute forums, retailer pages, or generic "
+                "articles. " + " ".join(shared)
+            ),
+            "depends_on": [1, 2, 3, 4],
+        },
+        {
+            "title": "Compare the evidence and recommend the best overall laptop",
+            "description": (
+                "Compare the three exact candidate configurations using CPU, GPU, VRAM, RAM, "
+                "storage, display resolution and refresh rate, battery capacity, current price, "
+                "cooling, sustained performance, upgradeability, and AI/ML framework suitability. "
+                "Use structured specifications only when source-grounded, require matching CPU, "
+                "GPU, and at least one additional field across official and independent sources, "
+                "flag conflicts, and show unavailable information as unknown. Use extracted "
+                "official GPU compatibility pages for CUDA/ROCm/framework claims. Recommend the "
+                "best overall option with reasons, trade-offs, and explicit limitations."
+            ),
+            "depends_on": [1, 2, 3, 4, 5],
+        },
+    ]
+
 def _sanitize_planning_assumptions(assumptions: list[str]) -> list[str]:
     """Remove assumptions that falsely present freshness or verification as facts."""
     cleaned: list[str] = []
@@ -944,6 +1023,8 @@ def plan_mission(goal: str) -> dict[str, Any]:
             # user assumption. The safe sequential fallback is represented by
             # the persisted dependency graph itself.
     clean_steps = _normalize_explicit_research_requirements(goal, clean_steps)
+    if _is_laptop_research_goal(goal):
+        clean_steps = _build_laptop_research_workflow(goal)
 
     try:
         mission = create_mission(
