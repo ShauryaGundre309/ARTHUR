@@ -17,6 +17,7 @@ import os
 import re
 
 from typing import Any
+from urllib.parse import urlsplit
 
 
 
@@ -570,8 +571,8 @@ def _build_laptop_research_workflow(goal: str) -> list[dict[str, Any]]:
                 "Use web_extract with exactly nine distinct URLs: one official specification "
                 "page, one independent review, and one Indian retailer price page for each of "
                 "the three candidates. Select URLs only from the matching role buckets returned "
-                "by laptop_source_search_batch. This extraction step must preserve all three "
-                "candidate-to-source associations. " + " ".join(shared)
+                "by laptop_source_search_batch. Extract one source per role for each "
+                "candidate, preserving all three candidate-to-source associations. " + " ".join(shared)
             ),
             "depends_on": [1, 2],
         },
@@ -1916,7 +1917,7 @@ def _select_action(
         if "nine urls" in description or "one source per role" in description:
             urls = _extract_laptop_urls_for_all_candidates(completed_context)
             action = {"tool": "web_extract", "arguments": {"urls": urls}}
-        elif "gpu compatibility" in description:
+        elif "compatibility" in description and "web_extract" in description:
             urls = _extract_gpu_compatibility_urls(completed_context)
             if not urls:
                 raise MissionExecutionError(
