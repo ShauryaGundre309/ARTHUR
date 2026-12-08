@@ -79,6 +79,7 @@ def test_web_extract_returns_source_content_and_failure_count(monkeypatch):
         "url": "https://broken.example",
         "error": "Could not retrieve page",
         "error_code": "extract_failed",
+        "fallback_status": "exact_url_not_returned",
     }]
     assert "GPU memory: 8 GB" in result["results"][0]["content"]
 
