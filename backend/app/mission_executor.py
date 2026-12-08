@@ -1402,6 +1402,46 @@ def _extract_laptop_urls_for_all_candidates(
     return selected
 
 
+
+def _laptop_gpu_compatibility_query(completed_context: list[dict[str, Any]]) -> str:
+    """Build a current GPU compatibility query from extracted candidate specifications."""
+    page_text = []
+    for step in completed_context:
+        tool, result = _saved_step_tool_result(step)
+        if tool != "web_extract" or not isinstance(result, dict):
+            continue
+        for item in result.get("results", []):
+            if isinstance(item, dict):
+                value = item.get("content")
+                if isinstance(value, str):
+                    page_text.append(value[:6000])
+    corpus = " ".join(page_text)
+    patterns = (
+        r"(?:NVIDIA\\s+)?(?:GeForce\\s+)?RTX\\s*\\d{4}(?:\\s*Ti)?",
+        r"(?:AMD\\s+)?Radeon\\s+RX\\s*\\d{3,4}[A-Za-z]{0,2}",
+        r"Intel\\s+Arc\\s+[A-Za-z]?\\d{3,4}",
+    )
+    models = []
+    for pattern in patterns:
+        for match in re.finditer(pattern, corpus, re.IGNORECASE):
+            name = re.sub(r"\\s+", " ", match.group()).strip()
+            if name.casefold() not in {item.casefold() for item in models}:
+                models.append(name)
+    model_text = ", ".join(models[:3]) if models else "the three discovered laptop GPUs"
+    vendors = []
+    if re.search(r"\\b(?:rtx|geforce|nvidia)\\b", corpus, re.IGNORECASE):
+        vendors.append("NVIDIA CUDA")
+    if re.search(r"\\b(?:radeon|rocm|amd)\\b", corpus, re.IGNORECASE):
+        vendors.append("AMD ROCm")
+    if not vendors:
+        vendors = ["NVIDIA CUDA", "AMD ROCm"]
+    query = (
+        f"Official GPU compute compatibility for {model_text}; "
+        f"{' and '.join(vendors)} supported GPU list, official PyTorch installation "
+        "and framework support, driver/runtime requirements and limitations"
+    )
+    return query[:400]
+
 def _extract_gpu_compatibility_urls(
     completed_context: list[dict[str, Any]],
 ) -> list[str]:
@@ -1855,6 +1895,13 @@ def _select_action(
 
     if _is_laptop_research_goal(mission.get("goal", "")):
         step_title = str(step.get("title", "")).casefold()
+        if step_title == "discover three suitable laptop candidates":
+            goal = str(mission.get("goal", "")).strip()
+            query = (
+                goal + " Find three distinct current laptop models available in India. "
+                "Return manufacturer and complete model names from the results."
+            )[:400]
+            return {"tool": "web_search", "arguments": {"query": query}}
         if step_title == "extract nine candidate-specific evidence pages":
             urls = _extract_laptop_urls_for_all_candidates(completed_context)
             return {"tool": "web_extract", "arguments": {"urls": urls}}
@@ -1862,12 +1909,7 @@ def _select_action(
             return {
                 "tool": "web_search",
                 "arguments": {
-                    "query": (
-                        "official NVIDIA CUDA GPU compatibility and supported GPU list "
-                        "for laptop GeForce RTX GPUs; official PyTorch CUDA version and "
-                        "installation compatibility; official AMD ROCm supported GPUs "
-                        "and PyTorch ROCm compatibility"
-                    )
+                    "query": _laptop_gpu_compatibility_query(completed_context)
                 },
             }
         if step_title == "extract official gpu compatibility documentation":
