@@ -99,6 +99,26 @@ def test_quality_gate_rejects_old_price_and_missing_review():
     assert any("price dated within 7 days" in " ".join(x["missing_requirements"]) for x in result["laptops"])
 
 
+def test_quality_gate_requires_three_overlapping_configuration_fields():
+    items = _observations()
+    items = [
+        item for item in items
+        if not (
+            item["source_url"] == "https://www.notebookcheck.net/review"
+            and item["field"] == "vram_gb"
+        )
+    ]
+    records = normalize_observations(items, _source_map())
+    result = evaluate_laptop_quality_gate(
+        records, now=datetime(2026, 12, 8, tzinfo=timezone.utc)
+    )
+    assert result["passed"] is False
+    assert result["laptops"][0]["configuration_match"] is False
+    assert "exact configuration match between official and review sources" in (
+        result["laptops"][0]["missing_requirements"]
+    )
+
+
 def test_quality_gate_flags_conflicting_values():
     items = _observations()
     items.append({
