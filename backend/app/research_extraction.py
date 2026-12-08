@@ -176,7 +176,7 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
             labels = r"(?:graphics memory|video memory|gpu memory|vram)"
             unit = r"\s*gb"
         elif field == "ram_gb":
-            labels = r"(?:standard memory|system memory|installed memory|memory configuration|\bram\b)"
+            labels = r"(?:(?:standard|system|installed|configured)\\s+)?memory|\\bram\\b"
             unit = r"\s*gb"
         elif field == "battery_wh":
             labels = r"(?:battery(?: information| capacity| energy)?|battery life)"
@@ -185,10 +185,15 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
             labels = r"(?:price|mrp|selling price|\binr\b|₹|\brs\.?\b)"
             unit = ""
         if field == "price_inr":
-            for match in re.finditer(r"(?:₹|\binr\b|\brs\.?\b)\s*([\d,]+)", text, re.IGNORECASE):
-                digits = re.sub(r"\D", "", match.group(1))
-                if digits and float(digits) == number:
-                    return True
+            currency_patterns = (
+                r"(?:₹|\\binr\\b|\\brs\\.?\\b)\\s*([\\d,]+)",
+                r"([\\d,]+)\\s*(?:\\binr\\b|\\brs\\.?\\b)",
+            )
+            for pattern in currency_patterns:
+                for match in re.finditer(pattern, text, re.IGNORECASE):
+                    digits = re.sub(r"\\D", "", match.group(1))
+                    if digits and float(digits) == number:
+                        return True
         patterns = (
             rf"{labels}.{{0,140}}?{number_text}{unit}",
             rf"{number_text}{unit}.{{0,140}}?{labels}",
