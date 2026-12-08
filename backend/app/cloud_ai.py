@@ -36,7 +36,7 @@ def _settings() -> tuple[str, str, float, float]:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     model = os.getenv("ARTHUR_CLOUD_AI_MODEL", DEFAULT_MODEL).strip()
     monthly_budget = float(os.getenv("ARTHUR_CLOUD_AI_MONTHLY_BUDGET_USD", "5.00"))
-    per_call_budget = float(os.getenv("ARTHUR_CLOUD_AI_MAX_CALL_USD", "0.05"))
+    per_call_budget = float(os.getenv("ARTHUR_CLOUD_AI_MAX_CALL_USD", "0.07"))
     if not model or not 0 < monthly_budget <= 100 or not 0 < per_call_budget <= monthly_budget:
         raise CloudAIError("Cloud AI budget or model configuration is invalid.")
     return api_key, model, monthly_budget, per_call_budget
@@ -70,9 +70,9 @@ def _connect():
 
 def _reserve(purpose: str, model: str, prompt_chars: int,
              monthly_budget: float, per_call_budget: float) -> tuple[str, float]:
-    # Two characters per token is deliberately conservative for ordinary
-    # research text. Output is reserved at its full configured maximum.
-    estimated_input_tokens = math.ceil(prompt_chars / 2)
+    # Reserve one token per input character as a conservative upper bound.
+    # Output is reserved at its full configured maximum.
+    estimated_input_tokens = prompt_chars
     reserve = (
         estimated_input_tokens * INPUT_USD_PER_MILLION
         + MAX_OUTPUT_TOKENS * OUTPUT_USD_PER_MILLION
