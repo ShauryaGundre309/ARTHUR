@@ -72,3 +72,53 @@ def test_empty_extraction_has_no_accuracy_and_zero_coverage():
     assert result["coverage"] == 0.0
     assert result["unknown_rate"] == 1.0
     assert result["counts"] == {"correct": 0, "wrong": 0, "unknown": 21, "not_applicable": 3}
+
+
+
+def test_display_requires_both_resolution_and_refresh_rate():
+    partial = [{
+        "model_number": "83DV01BHIN",
+        "field": "display",
+        "value": "1920x1080",
+    }]
+    result = score_laptop_benchmark(partial)
+    display = result["laptops"][0]["fields"]["display"]
+    assert display["status"] == "unknown"
+    assert display["completeness"] == "partial"
+    assert display["predicted"] == ["1920x1080"]
+    assert result["partial_field_count"] == 1
+    assert result["counts"]["wrong"] == 0
+
+
+def test_display_resolution_and_refresh_rate_are_compared_as_a_compound_spec():
+    predictions = [{
+        "model_number": "83DV01BHIN",
+        "field": "display",
+        "value": "15.6-inch FHD (1920x1080) 144Hz IPS",
+    }]
+    result = score_laptop_benchmark(predictions)
+    assert result["laptops"][0]["fields"]["display"]["status"] == "correct"
+
+
+def test_null_like_strings_are_not_scored_as_wrong_specifications():
+    predictions = [{
+        "model_number": "83DV01BHIN",
+        "field": "battery_wh",
+        "value": "null",
+    }]
+    result = score_laptop_benchmark(predictions)
+    assert result["laptops"][0]["fields"]["battery_wh"]["status"] == "unknown"
+    assert result["counts"]["wrong"] == 0
+
+
+def test_benchmark_uses_trusted_candidate_key_when_source_identifiers_differ():
+    predictions = [{
+        "candidate_key": "lenovo-loq-15irx9",
+        "model_number": "83DV01BHIN",
+        "field": "cpu",
+        "value": "Intel Core i7-13650HX",
+        "source_url": "https://psref.lenovo.com/Detail/LOQ_15IRX9?M=83DV01BHIN",
+        "source_role": "official",
+    }]
+    result = score_laptop_benchmark(predictions)
+    assert result["laptops"][0]["fields"]["cpu"]["status"] == "correct"
