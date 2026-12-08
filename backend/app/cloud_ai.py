@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
-import math
 import os
 from pathlib import Path
 import sqlite3
@@ -35,8 +34,11 @@ def is_enabled() -> bool:
 def _settings() -> tuple[str, str, float, float]:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     model = os.getenv("ARTHUR_CLOUD_AI_MODEL", DEFAULT_MODEL).strip()
-    monthly_budget = float(os.getenv("ARTHUR_CLOUD_AI_MONTHLY_BUDGET_USD", "5.00"))
-    per_call_budget = float(os.getenv("ARTHUR_CLOUD_AI_MAX_CALL_USD", "0.07"))
+    try:
+        monthly_budget = float(os.getenv("ARTHUR_CLOUD_AI_MONTHLY_BUDGET_USD", "5.00"))
+        per_call_budget = float(os.getenv("ARTHUR_CLOUD_AI_MAX_CALL_USD", "0.07"))
+    except ValueError as exc:
+        raise CloudAIError("Cloud AI budget values must be valid numbers.") from exc
     if not model or not 0 < monthly_budget <= 100 or not 0 < per_call_budget <= monthly_budget:
         raise CloudAIError("Cloud AI budget or model configuration is invalid.")
     return api_key, model, monthly_budget, per_call_budget
