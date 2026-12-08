@@ -7,9 +7,9 @@ from app.research_evidence import normalize_observations, evaluate_laptop_qualit
 
 def _source_map():
     return {
-        "https://www.asus.com/specs": {"source_type": "official", "source_id": "S1"},
-        "https://www.notebookcheck.net/review": {"source_type": "independent_review", "source_id": "S2"},
-        "https://www.amazon.in/listing": {"source_type": "price", "source_id": "S3"},
+        "https://www.asus.com/specs": {"source_type": "official", "source_id": "S1", "source_text": "ROG-ABC123 LEGION-XYZ456 PREDATOR-DEF789"},
+        "https://www.notebookcheck.net/review": {"source_type": "independent_review", "source_id": "S2", "source_text": "ROG-ABC123 LEGION-XYZ456 PREDATOR-DEF789"},
+        "https://www.amazon.in/listing": {"source_type": "price", "source_id": "S3", "source_text": "ROG-ABC123 LEGION-XYZ456 PREDATOR-DEF789"},
     }
 
 
@@ -45,6 +45,13 @@ def test_normalize_observations_derives_role_and_source_id_from_provenance():
     assert records[0]["source_id"] == "S1"
     assert records[-1]["source_role"] == "price"
     assert records[-1]["value"] == 99999
+
+
+def test_normalize_rejects_sku_copied_from_another_source():
+    items = _observations()
+    items[3]["model_number"] = "DIFFERENT-SKU-999"
+    with pytest.raises(ValueError, match="not explicitly present"):
+        normalize_observations(items, _source_map())
 
 
 def test_normalize_rejects_model_invented_source_urls():
