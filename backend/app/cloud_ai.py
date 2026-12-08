@@ -106,7 +106,7 @@ def _settings() -> tuple[str, str, float, float]:
         raise CloudAIError(
             f"Only {DEFAULT_MODEL} is currently supported by the configured pricing guard."
         )
-    if not 0 < monthly_budget <= 100 or not 0 < per_call_budget <= monthly_budget:
+    if not 0 < monthly_budget <= 100 or not 0 < per_call_budget <= 100:
         raise CloudAIError("Cloud AI budget configuration is invalid.")
     return api_key, model, monthly_budget, per_call_budget
 
