@@ -102,8 +102,12 @@ def _settings() -> tuple[str, str, float, float]:
         per_call_budget = float(os.getenv("ARTHUR_CLOUD_AI_MAX_CALL_USD", "0.07"))
     except ValueError as exc:
         raise CloudAIError("Cloud AI budget values must be valid numbers.") from exc
-    if not model or not 0 < monthly_budget <= 100 or not 0 < per_call_budget <= monthly_budget:
-        raise CloudAIError("Cloud AI budget or model configuration is invalid.")
+    if model != DEFAULT_MODEL:
+        raise CloudAIError(
+            f"Only {DEFAULT_MODEL} is currently supported by the configured pricing guard."
+        )
+    if not 0 < monthly_budget <= 100 or not 0 < per_call_budget <= monthly_budget:
+        raise CloudAIError("Cloud AI budget configuration is invalid.")
     return api_key, model, monthly_budget, per_call_budget
 
 
