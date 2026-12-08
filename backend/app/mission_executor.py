@@ -1503,8 +1503,10 @@ def _extract_structured_laptop_evidence(
             }.get(detected, "unclassified")
             if role == "unclassified":
                 continue
-            association = candidate_sources.get(url, {})
-            if association.get("source_role") and association["source_role"] != role:
+            association = candidate_sources.get(url)
+            # Only the candidate-linked nine pages may establish laptop specs
+            # or prices. Official GPU framework documents are retained separately.
+            if association is None or association.get("source_role") != role:
                 continue
             sources.append({
                 "source_id": f"SRC-{len(sources) + 1:04d}",
@@ -1539,6 +1541,9 @@ def _extract_structured_laptop_evidence(
 
     quality_gate = evaluate_laptop_quality_gate(records)
     quality_gate["extraction_diagnostics"] = diagnostics
+    quality_gate["supporting_sources"] = _collect_laptop_supporting_sources(
+        completed_context, candidate_sources
+    )
     return records, quality_gate
 
 
