@@ -40,6 +40,7 @@ from app.missions import (
 from app.approvals import get_approval_request
 from app.emergency_stop import EmergencyStopActive, ensure_execution_allowed
 from app.tools import classify_research_source, execute_approved_tool, execute_tool, list_tools
+from app.research_evidence import normalize_observations, evaluate_laptop_quality_gate
 
 
 
@@ -1150,23 +1151,97 @@ def _is_synthesis_step(
     ))
 
 
+def _is_laptop_research_goal(goal: str) -> bool:
+    text = goal.casefold()
+    return bool(
+        re.search(r"\b(laptops?|notebooks?)\b", text)
+        and re.search(r"\b(ai|artificial intelligence|machine learning|deep learning|llm)\b", text)
+    )
+
+
+def _extract_structured_laptop_evidence(
+    completed_context: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Extract candidate observations, then validate provenance and quality in code."""
+    source_map: dict[str, dict[str, str]] = {}
+    source_payload = []
+    for step in completed_context:
+        raw = step.get("saved_result")
+        if not isinstance(raw, str):
+            continue
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        tool_result = parsed.get("result", parsed)
+        extracted = tool_result.get("results", []) if isinstance(tool_result, dict) else []
+        for item in extracted:
+            if not isinstance(item, dict):
+                continue
+            url = item.get("url")
+            content = item.get("content") or item.get("snippet")
+            if not isinstance(url, str) or not isinstance(content, str) or not content.strip():
+                continue
+            detected = classify_research_source(url)
+            role = {"official": "official", "independent_review": "independent_review",
+                    "retailer": "price"}.get(detected, "unclassified")
+            source_map[url] = {"source_type": role, "source_id": f"SRC-{len(source_map)+1:04d}"}
+            source_payload.append({
+                "source_id": source_map[url]["source_id"],
+                "source_url": url,
+                "source_role": role,
+                "page_text": content[:3000],
+            })
+    if not source_payload:
+        raise MissionExecutionError(
+            "Laptop research has no extracted source pages. Search and extract official, "
+            "independent-review, and retailer price sources before synthesis."
+        )
+    extraction = _ollama_json([
+        {"role": "system", "content": (
+            "Extract factual laptop observations from supplied page text. Return JSON "
+            "with exactly one key: observations. Each observation has laptop_name, "
+            "model_number (exact SKU/part number when explicitly shown; otherwise omit), "
+            "field, value, source_url, source_date. Allowed fields: cpu, gpu, vram_gb, "
+            "ram_gb, storage, display, battery_wh, price_inr. source_date must be an "
+            "explicit date tied to the claim/page; never substitute today's date or "
+            "retrieval time. Use null when absent. Never infer missing values or invent "
+            "URLs/model numbers. Only extract facts directly present in source text."
+        )},
+        {"role": "user", "content": json.dumps({"sources": source_payload}, ensure_ascii=False)},
+    ])
+    try:
+        records = normalize_observations(extraction.get("observations"), source_map)
+    except (TypeError, ValueError) as exc:
+        raise MissionExecutionError(f"Structured laptop evidence failed validation: {exc}") from exc
+    return records, evaluate_laptop_quality_gate(records)
+
+
 def _synthesize_from_context(
     mission: dict[str, Any],
     step: dict[str, Any],
     completed_context: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Create a final deliverable from saved results without invoking an external tool."""
-    context = json.dumps(completed_context, ensure_ascii=False, default=str)
+    goal_text = str(mission.get("goal", "")).casefold()
+    laptop_research = _is_laptop_research_goal(goal_text)
+    if laptop_research:
+        structured_records, quality_gate = _extract_structured_laptop_evidence(completed_context)
+        if not quality_gate["passed"]:
+            raise MissionExecutionError(
+                "Laptop research quality gate failed; no recommendation was generated. "
+                + " ".join(quality_gate["blockers"][:12])
+            )
+        context = json.dumps({"structured_evidence_records": structured_records,
+                              "quality_gate": quality_gate}, ensure_ascii=False, default=str)
+    else:
+        context = json.dumps(completed_context, ensure_ascii=False, default=str)
     if len(context) > 24000:
         context = context[:24000] + " [CONTEXT TRUNCATED]"
-    # Validate the evidence BEFORE invoking the model. A synthesis prompt is not
-    # an enforcement boundary: inadequate evidence must never reach generation.
-    evidence_urls = set(re.findall(
-        r"""https?://[^\s"'<>]+""",
-        context,
-    ))
+    evidence_urls = set(re.findall(r"""https?://[^\s"'<>]+""", context))
 
-    goal_text = str(mission.get("goal", "")).casefold()
     if "official" in goal_text and "independent" in goal_text:
         source_types = {
             classify_research_source(url) for url in evidence_urls
@@ -1196,7 +1271,10 @@ def _synthesize_from_context(
                 "inline in the answer using only URLs present in the supplied evidence. "
                 "Return one JSON object with exactly these fields: answer (non-empty string), "
                 "sources_used (array of objects with url and supported_claims fields), "
-                "limitations (array of strings). Every sources_used.url MUST exactly match "
+                "limitations (array of strings), and claims (array of objects with text "
+                "and record_ids). For laptop research, use ONLY structured evidence records; "
+                "every factual claim must cite existing record_ids. Never invent record IDs. "
+                "Every sources_used.url MUST exactly match "
                 "a URL in the supplied evidence. Do not create URLs. Keep the answer "
                 "directly responsive to the mission goal and current step."
             ),
@@ -1222,6 +1300,19 @@ def _synthesize_from_context(
         raise MissionExecutionError(
             "Mission synthesis must include source references and limitations."
         )
+    claims = result.get("claims", [])
+    if not isinstance(claims, list):
+        raise MissionExecutionError("Mission synthesis returned invalid claim references.")
+    if laptop_research:
+        valid_ids = {item["record_id"] for item in structured_records}
+        if not claims:
+            raise MissionExecutionError("Laptop synthesis must cite evidence record IDs for factual claims.")
+        for claim in claims:
+            ids = claim.get("record_ids") if isinstance(claim, dict) else None
+            if (not isinstance(claim, dict) or not isinstance(claim.get("text"), str)
+                    or not isinstance(ids, list) or not ids
+                    or any(record_id not in valid_ids for record_id in ids)):
+                raise MissionExecutionError("Laptop synthesis contains a factual claim without valid evidence record IDs.")
 
     # Citation allowlist: synthesis may cite only URLs actually present in saved evidence.
     normalized_sources: list[dict[str, Any]] = []
@@ -1252,6 +1343,9 @@ def _synthesize_from_context(
         "answer": answer.strip()[:16000],
         "sources_used": normalized_sources,
         "limitations": [item.strip()[:1000] for item in limitations[:20]],
+        "claims": claims[:100],
+        **({"quality_gate": quality_gate, "structured_evidence_records": structured_records}
+           if laptop_research else {}),
     }
 
 
