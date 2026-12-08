@@ -268,5 +268,5 @@ def test_laptop_evidence_extraction_fails_closed_when_candidate_role_is_missing(
         "_ollama_json",
         lambda _messages: pytest.fail("Incomplete candidate source map must fail before extraction"),
     )
-    with pytest.raises(mission_executor.MissionExecutionError, match="No official|no successfully"):
+    with pytest.raises(mission_executor.MissionExecutionError, match="incomplete"):
         mission_executor._extract_structured_laptop_evidence(context)
