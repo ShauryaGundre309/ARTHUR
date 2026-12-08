@@ -1737,6 +1737,85 @@ def _verify_synthesis_result(result: dict[str, Any]) -> dict[str, str]:
     }
 
 
+
+def _compact_completed_context_for_selector(
+    completed_context: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Pass decision-relevant summaries to the selector, not whole extracted pages."""
+    compact = []
+    for step in completed_context:
+        tool, result = _saved_step_tool_result(step)
+        entry = {
+            "step_number": step.get("step_number"),
+            "step_title": step.get("step_title"),
+            "step_description": step.get("step_description"),
+            "tool": tool,
+        }
+        if not isinstance(result, dict):
+            entry["result_summary"] = str(step.get("saved_result", ""))[:1000]
+        elif tool == "web_search":
+            entries = []
+            for item in result.get("results", [])[:8]:
+                if isinstance(item, dict):
+                    entries.append({
+                        "title": str(item.get("title", ""))[:220],
+                        "url": str(item.get("url", ""))[:1000],
+                        "snippet": str(item.get("snippet", ""))[:600],
+                    })
+            entry["result_summary"] = {
+                "query": result.get("query"),
+                "results": entries,
+            }
+        elif tool == "laptop_source_search_batch":
+            candidates = []
+            for candidate in result.get("candidates", [])[:3]:
+                if not isinstance(candidate, dict):
+                    continue
+                buckets = []
+                for bucket in candidate.get("research_by_role", []):
+                    if not isinstance(bucket, dict):
+                        continue
+                    buckets.append({
+                        "source_role": bucket.get("source_role"),
+                        "results": [
+                            {
+                                "title": str(item.get("title", ""))[:180],
+                                "url": str(item.get("url", ""))[:1000],
+                                "snippet": str(item.get("snippet", ""))[:350],
+                            }
+                            for item in bucket.get("results", [])[:2]
+                            if isinstance(item, dict)
+                        ],
+                    })
+                candidates.append({
+                    "model": candidate.get("model"),
+                    "brand": candidate.get("brand"),
+                    "research_by_role": buckets,
+                })
+            entry["result_summary"] = {"candidates": candidates, "errors": result.get("errors", [])}
+        elif tool == "web_extract":
+            extracted = []
+            for item in result.get("results", [])[:10]:
+                if not isinstance(item, dict):
+                    continue
+                extracted.append({
+                    "url": item.get("url"),
+                    "source_type": item.get("source_type"),
+                    # Enough to identify candidate hardware for the next query,
+                    # without re-sending entire source pages to the planner.
+                    "content_excerpt": str(item.get("content", ""))[:650],
+                })
+            entry["result_summary"] = {
+                "results": extracted,
+                "failed_count": result.get("failed_count", 0),
+            }
+        else:
+            entry["result_summary"] = json.dumps(
+                result, ensure_ascii=False, default=str
+            )[:1800]
+        compact.append(entry)
+    return compact
+
 def _select_action(
 
     mission: dict[str, Any],
@@ -1852,7 +1931,9 @@ def _select_action(
 
                         },
 
-                        "completed_step_results": completed_context,
+                        "completed_step_results": _compact_completed_context_for_selector(
+                            completed_context
+                        ),
 
                     },
 
