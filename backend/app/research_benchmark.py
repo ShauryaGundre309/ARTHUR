@@ -11,31 +11,31 @@ BENCHMARK_FIELDS = (
 
 LAPTOP_BENCHMARK = (
     {
-        "benchmark_id": "lenovo-loq-15irx9",
-        "laptop_name": "Lenovo LOQ 15IRX9",
-        "model_number": "83DV01BHIN",
+        "benchmark_id": "lenovo-loq-15-gen-9",
+        "laptop_name": "Lenovo LOQ 15 Gen 9",
+        "model_number": "83DV00FXUS",
         "sources": {
-            "official": "https://psref.lenovo.com/Detail/LOQ_15IRX9?M=83DV01BHIN",
-            "independent_review": "https://www.notebookcheck.net/Lenovo-LOQ-15-review-The-FHD-gaming-laptop-with-an-RTX-4060-from-around-US-1-000.860325.0.html",
+            "official": "https://psref.lenovo.com/Detail/LOQ/LOQ_15IRX9?M=83DV00FXUS",
+            "independent_review": "https://www.techradar.com/computing/gaming-laptops/lenovo-loq-15-gen-9-review",
         },
         "expected": {
             "cpu": "i7-13650HX", "gpu": "RTX 4060", "vram_gb": 8,
-            "ram_gb": 16, "storage": "1TB", "display": "FHD 144Hz",
+            "ram_gb": 16, "storage": "512GB", "display": "FHD 144Hz",
             "battery_wh": 60, "price_inr": None,
         },
     },
     {
-        "benchmark_id": "acer-nitro-v16-anv16-41",
-        "laptop_name": "Acer Nitro V 16 ANV16-41",
-        "model_number": "ANV16-41",
+        "benchmark_id": "acer-nitro-v16-anv16-41-r5j0",
+        "laptop_name": "Acer Nitro V 16 ANV16-41-R5J0",
+        "model_number": "ANV16-41-R5J0",
         "sources": {
-            "official": "https://blog.acer.com/en/discussion/2067/nitro-v-16-the-swift-and-reliable-gaming-laptop",
-            "independent_review": "https://www.notebookcheck.net/Acer-Nitro-V-16-ANV16-41-review-An-affordable-gaming-laptop-with-a-hitch.928048.0.html",
+            "official": "https://store.acer.com/en-us/nitro-v-16-gaming-laptop-anv16-41-r5j0",
+            "independent_review": "https://www.rtings.com/laptop/reviews/acer/nitro-v-16-2024",
         },
         "expected": {
             "cpu": "AMD Ryzen 7 8845HS", "gpu": "NVIDIA GeForce RTX 4060",
             "vram_gb": 8, "ram_gb": 16, "storage": "1TB",
-            "display": "1920x1200 165Hz", "battery_wh": 57, "price_inr": None,
+            "display": "1920x1200 165Hz", "battery_wh": 59, "price_inr": None,
         },
     },
     {
