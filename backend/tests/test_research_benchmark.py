@@ -122,3 +122,23 @@ def test_benchmark_uses_trusted_candidate_key_when_source_identifiers_differ():
     }]
     result = score_laptop_benchmark(predictions)
     assert result["laptops"][0]["fields"]["cpu"]["status"] == "correct"
+
+
+
+def test_benchmark_matches_cpu_and_gpu_core_ids_without_vendor_prefix():
+    predictions = [
+        {
+            "model_number": "ANV16-41",
+            "field": "cpu",
+            "value": "Ryzen 7 8845HS",
+        },
+        {
+            "model_number": "ANV16-41",
+            "field": "gpu",
+            "value": "RTX 4060 Laptop GPU",
+        },
+    ]
+    result = score_laptop_benchmark(predictions)
+    fields = result["laptops"][1]["fields"]
+    assert fields["cpu"]["status"] == "correct"
+    assert fields["gpu"]["status"] == "correct"
