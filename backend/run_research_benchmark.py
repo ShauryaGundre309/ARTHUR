@@ -54,7 +54,7 @@ def run_benchmark() -> dict:
                 "candidate_key": expected["candidate_key"],
                 "expected_role": expected["expected_role"],
                 "status": "extracted",
-                "content_chars": len(content) if isinstance(content, str) else 0,
+                "content_chars": extracted.get("content_chars", len(content)) if isinstance(content, str) else 0,
                 "truncated": bool(extracted.get("truncated", False)),
                 "retrieval_method": extracted.get("retrieval_method", "extract"),
                 "fallback_attempted": bool(extracted.get("fallback_attempted", False)),

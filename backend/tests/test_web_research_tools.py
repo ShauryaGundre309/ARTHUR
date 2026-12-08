@@ -349,3 +349,27 @@ def test_web_extract_retries_short_page_and_keeps_longer_exact_url_result(monkey
     assert result["results"][0]["content"] == recovered
     assert result["results"][0]["retrieval_method"] == "search_raw_content_fallback"
     assert result["results"][0]["fallback_attempted"] is True
+
+
+def test_web_extract_discards_provider_results_for_unrequested_urls(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    requested = "https://manufacturer.example/requested"
+    unrequested = "https://attacker.example/injected"
+    requested_content = "Requested laptop specifications with RTX 4060 and 8GB VRAM."
+    injected_content = "Unrequested source claims unrelated hardware specifications."
+
+    def fake_post(url, **kwargs):
+        return FakeResponse({
+            "results": [
+                {"url": unrequested, "raw_content": injected_content},
+                {"url": requested, "raw_content": requested_content},
+            ],
+            "failed_results": [],
+        })
+
+    monkeypatch.setattr(tools.httpx, "post", fake_post)
+    result = tools.web_extract([requested])
+
+    assert result["extracted_count"] == 1
+    assert result["results"][0]["url"] == requested
+    assert result["results"][0]["content"] == requested_content

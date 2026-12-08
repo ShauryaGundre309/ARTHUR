@@ -103,7 +103,7 @@ def _split_source_text(source_text: str, max_chars: int) -> list[str]:
         end = hard_end
         if hard_end < len(source_text):
             boundary_floor = start + int(max_chars * 0.7)
-            newline = source_text.rfind("\\n", boundary_floor, hard_end)
+            newline = source_text.rfind("\n", boundary_floor, hard_end)
             space = source_text.rfind(" ", boundary_floor, hard_end)
             boundary = max(newline, space)
             if boundary > start:
@@ -399,10 +399,10 @@ def extract_source_observations(
                 source_identifier = None
             if source_identifier:
                 cached_source_identifier = source_identifier
-            elif verified_candidate_name:
-                source_identifier = verified_candidate_name
             elif cached_source_identifier:
                 source_identifier = cached_source_identifier
+            elif verified_candidate_name:
+                source_identifier = verified_candidate_name
 
             if not source_identifier or not _identifier_in_source(source_identifier, content):
                 failure_reasons["no source-grounded model identifier"] += 1
