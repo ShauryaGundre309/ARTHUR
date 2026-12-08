@@ -68,7 +68,7 @@ def test_fixed_ai_laptop_workflow_has_six_ordered_steps_and_explicit_sources():
 
 def test_comparison_step_is_recognized_as_final_synthesis():
     assert mission_executor._is_synthesis_step(
-        {"title": "Compare the evidence and evaluate the options", "description": ""},
+        {"title": "Compare the evidence and recommend the best option", "description": ""},
         [{"step_number": 1}],
     )
 
