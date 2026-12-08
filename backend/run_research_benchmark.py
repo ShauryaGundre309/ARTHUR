@@ -78,7 +78,7 @@ def run_benchmark() -> dict:
     observations, diagnostics = extract_source_observations(
         sources,
         _ollama_json,
-        max_source_chars=6000,
+        max_source_chars=12000,
     )
     scored = score_laptop_benchmark(observations)
     return {
