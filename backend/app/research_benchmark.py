@@ -36,7 +36,7 @@ LAPTOP_BENCHMARK = (
     {
         "benchmark_id": "acer-nitro-v16-anv16-41",
         "laptop_name": "Acer Nitro V16 ANV16-41-R5AT",
-        "model_number": "ANV16-41-R5AT",
+        "model_number": "ANV16-41",
         "sources": {
             "official": "https://www.acer.com/in-en/predator/laptops/predator-and-nitro-gaming-laptop-gpu-specs",
             "independent_review": "https://www.notebookcheck.net/Acer-Nitro-V-16-ANV16-41-review-An-affordable-gaming-laptop-with-a-hitch.928048.0.html",
