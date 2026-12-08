@@ -221,7 +221,7 @@ _OFFICIAL_SOURCE_DOMAINS = (
     "amd.com", "microsoft.com",
 )
 _INDEPENDENT_REVIEW_DOMAINS = (
-    "notebookcheck.net", "notebookcheck.com", "tomshardware.com",
+    "notebookcheck.net", "notebookcheck.com", "gadgets360.com", "tomshardware.com",
     "pcmag.com", "rtings.com", "techradar.com", "laptopmag.com",
     "pcworld.com", "theverge.com", "wired.com", "engadget.com",
     "arstechnica.com", "digitaltrends.com", "windowscentral.com",
