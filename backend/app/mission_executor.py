@@ -39,7 +39,7 @@ from app.missions import (
 
 from app.approvals import get_approval_request
 from app.emergency_stop import EmergencyStopActive, ensure_execution_allowed
-from app.tools import (\n    classify_research_source, execute_approved_tool, execute_tool, list_tools,\n)
+from app.tools import classify_research_source, execute_approved_tool, execute_tool, list_tools
 
 
 
