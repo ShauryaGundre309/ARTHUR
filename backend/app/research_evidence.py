@@ -147,10 +147,12 @@ def evaluate_laptop_quality_gate(
             }
             if len(values) > 1:
                 conflicts.append(field)
+        # Freshness uses when ARTHUR retrieved the price page, not an assumed
+        # publication date. source_date remains separately recorded when available.
         price_dates = []
         for item in items:
             if item.get("field") == "price_inr" and item.get("source_role") == "price":
-                raw_date = item.get("source_date")
+                raw_date = item.get("retrieved_at")
                 if raw_date:
                     try:
                         date = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
@@ -208,6 +210,6 @@ def evaluate_laptop_quality_gate(
         "blockers": blockers,
         "policy": {
             "price_freshness_days": price_freshness_days,
-            "price_date_means_source_date_not_retrieval_time": True,
+            "price_freshness_uses_retrieval_time": True,
         },
     }
