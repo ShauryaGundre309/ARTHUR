@@ -121,58 +121,63 @@ class MissionPlanningError(MissionExecutionError):
 
 
 def _ollama_json(messages: list[dict[str, str]]) -> dict[str, Any]:
-
-    """Request and validate a JSON object from Ollama."""
-
+    """Request and validate a JSON object from Ollama with safe diagnostics."""
     try:
-
         response = httpx.post(
-
             f"{OLLAMA_URL}/api/chat",
-
             json={
-
                 "model": OLLAMA_MODEL,
-
                 "messages": messages,
-
                 "stream": False,
-
                 "format": "json",
-
-                "options": {"temperature": 0.1},
-
+                # Research verification can include substantial extracted evidence.
+                "options": {"temperature": 0.1, "num_ctx": 8192},
             },
-
             timeout=120.0,
-
         )
-
         response.raise_for_status()
-
-        content = response.json()["message"]["content"]
-
-        result = json.loads(content)
-
-
-
-    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code if exc.response is not None else "unknown"
         raise MissionExecutionError(
-
-            "Ollama did not return valid JSON. Check that Ollama is "
-
-            "running and the configured model is available."
-
+            f"Ollama returned an HTTP error (status={status})."
+        ) from exc
+    except httpx.TimeoutException as exc:
+        raise MissionExecutionError("Ollama request timed out after 120 seconds.") from exc
+    except httpx.HTTPError as exc:
+        raise MissionExecutionError(
+            f"Could not communicate with Ollama ({type(exc).__name__})."
         ) from exc
 
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise MissionExecutionError(
+            "Ollama API returned a response that was not valid JSON."
+        ) from exc
 
+    if not isinstance(payload, dict):
+        raise MissionExecutionError("Ollama API returned an unexpected response shape.")
+
+    message = payload.get("message")
+    if not isinstance(message, dict):
+        raise MissionExecutionError("Ollama API response did not contain a message object.")
+
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise MissionExecutionError(
+            "Ollama returned empty or non-text model content."
+        )
+
+    try:
+        result = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise MissionExecutionError(
+            "Ollama model output was not valid JSON "
+            f"(content_length={len(content)})."
+        ) from exc
 
     if not isinstance(result, dict):
-
-        raise MissionExecutionError("Ollama returned an invalid JSON object.")
-
-
+        raise MissionExecutionError("Ollama returned valid JSON, but it was not an object.")
 
     return result
 
