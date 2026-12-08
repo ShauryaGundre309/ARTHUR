@@ -1,9 +1,9 @@
-"""Run ARTHUR's fixed three-laptop extraction benchmark against live source pages.
+"""Run ARTHUR's fixed three-laptop per-source extraction benchmark.
 
 Run from backend with the virtual environment active:
     python run_research_benchmark.py
 
-This uses Tavily extraction and local Ollama only. It does not call the cloud model.
+Uses Tavily extraction and local Ollama only; it does not call cloud AI.
 """
 from __future__ import annotations
 
@@ -11,112 +11,93 @@ import json
 
 from app.mission_executor import _ollama_json
 from app.research_benchmark import LAPTOP_BENCHMARK, score_laptop_benchmark
-from app.research_evidence import normalize_observations
+from app.research_extraction import extract_source_observations
 from app.tools import classify_research_source, web_extract
 
 
 def run_benchmark() -> dict:
-    requested_urls = []
+    requested: list[dict] = []
     for laptop in LAPTOP_BENCHMARK:
-        requested_urls.extend(laptop["sources"].values())
-    requested_urls = list(dict.fromkeys(requested_urls))
+        for expected_role, url in laptop["sources"].items():
+            requested.append({
+                "url": url,
+                "candidate_key": laptop["benchmark_id"],
+                "candidate_name": laptop["laptop_name"],
+                "expected_role": expected_role,
+                "model_number_reference": laptop["model_number"],
+            })
 
-    extracted_sources = []
-    failures = []
+    requested_urls = list(dict.fromkeys(item["url"] for item in requested))
+    extracted_by_url: dict[str, dict] = {}
+    failed_count = 0
     for offset in range(0, len(requested_urls), 5):
-        batch = requested_urls[offset:offset + 5]
-        result = web_extract(batch)
-        extracted_sources.extend(result.get("results", []))
-        failures.append(result.get("failed_count", 0))
+        result = web_extract(requested_urls[offset:offset + 5])
+        failed_count += result.get("failed_count", 0)
+        for source in result.get("results", []):
+            if isinstance(source, dict) and isinstance(source.get("url"), str):
+                extracted_by_url[source["url"]] = source
 
-    source_map = {}
-    source_payload = []
-    for index, source in enumerate(extracted_sources, start=1):
-        url = source.get("url")
-        content = source.get("content")
-        if not isinstance(url, str) or not isinstance(content, str) or not content.strip():
+    sources = []
+    source_role_mismatches = []
+    for index, expected in enumerate(requested, start=1):
+        extracted = extracted_by_url.get(expected["url"])
+        if not isinstance(extracted, dict):
             continue
-        detected = classify_research_source(url)
+        content = extracted.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        actual_type = classify_research_source(expected["url"])
         role = {
             "official": "official",
             "independent_review": "independent_review",
             "retailer": "price",
-        }.get(detected, "unclassified")
-        source_id = f"BENCH-SRC-{index:03d}"
-        source_map[url] = {
+        }.get(actual_type, "unclassified")
+        if role != expected["expected_role"] and not (
+            expected["expected_role"] == "independent_review" and role == "independent_review"
+        ):
+            source_role_mismatches.append({
+                "url": expected["url"],
+                "expected_role": expected["expected_role"],
+                "actual_role": role,
+            })
+            continue
+        sources.append({
+            "source_id": f"BENCH-SRC-{index:03d}",
+            "url": expected["url"],
             "source_type": role,
-            "source_id": source_id,
-            "source_text": content[:3000],
-        }
-        source_payload.append({
-            "source_id": source_id,
-            "source_url": url,
-            "source_role": role,
-            "page_text": content[:3000],
+            "content": content,
+            "candidate_key": expected["candidate_key"],
+            "candidate_name": expected["candidate_name"],
         })
 
-    if not source_payload:
+    if not sources:
         raise RuntimeError(
             "Benchmark sources could not be extracted. Check TAVILY_API_KEY and network access."
         )
 
-    extraction = _ollama_json([
-        {
-            "role": "system",
-            "content": (
-                "You are a factual specification extractor. Extract only values explicitly "
-                "present in the supplied source text. Return JSON with exactly one key: "
-                "observations. Each observation must contain laptop_name, model_number, "
-                "field, value, source_url, source_date. Allowed fields: cpu, gpu, vram_gb, "
-                "ram_gb, storage, display, battery_wh. Do not extract prices in this "
-                "benchmark because no retailer price sources are supplied. Set source_date "
-                "to null unless the page explicitly states a complete ISO date (YYYY-MM-DD). "
-                "Use the exact model or "
-                "platform identifier shown in that individual source; do not copy an "
-                "identifier from another source. Omit absent fields. Never invent a price, "
-                "date, URL, model number, or specification."
-            ),
-        },
-        {
-            "role": "user",
-            "content": json.dumps({"sources": source_payload}, ensure_ascii=False),
-        },
-    ])
-    raw = extraction.get("observations")
-    if not isinstance(raw, list):
-        raise RuntimeError("Ollama benchmark extraction did not return an observations list.")
-
-    accepted = []
-    rejected_count = 0
-    rejection_reasons: dict[str, int] = {}
-    for item in raw:
-        try:
-            accepted.extend(normalize_observations([item], source_map))
-        except (TypeError, ValueError) as exc:
-            rejected_count += 1
-            reason = str(exc)
-            rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
-    for index, item in enumerate(accepted, start=1):
-        item["record_id"] = f"BENCH-OBS-{index:04d}"
-
-    score = score_laptop_benchmark(accepted)
+    observations, diagnostics = extract_source_observations(
+        sources,
+        _ollama_json,
+        max_source_chars=6000,
+    )
+    scored = score_laptop_benchmark(observations)
     return {
-        "benchmark": "fixed_three_laptop_spec_extraction",
+        "benchmark": "fixed_three_laptop_per_source_extraction",
         "provider": "local_ollama",
         "model_count": len(LAPTOP_BENCHMARK),
         "sources_requested": len(requested_urls),
-        "sources_extracted": len(source_payload),
-        "failed_source_count": sum(value for value in failures if isinstance(value, int)),
-        "raw_observation_count": len(raw),
-        "accepted_observation_count": len(accepted),
-        "rejected_observations": rejected_count,
-        "rejection_reasons": rejection_reasons,
-        "score": score,
-        "observations": accepted,
+        "sources_extracted": len(sources),
+        "failed_source_count": failed_count,
+        "source_role_mismatches": source_role_mismatches,
+        "extraction": diagnostics,
+        "score": scored,
+        "observations": observations,
         "limitations": [
-            "This benchmark measures extraction against a small fixed reference set, not general research ability.",
-            "The price field is intentionally expected to remain unknown because live prices are volatile.",
-            "A correct field score does not independently prove the source page is authoritative.",
+            "Each page is extracted independently to reduce cross-source contamination and prompt overload.",
+            "Benchmark candidate-to-URL associations are fixed trusted fixture data; they are not inferred by the model.",
+            "A correct field score measures extraction against this fixed reference set, not general research ability.",
+            "Family-level independent reviews can corroborate a SKU only when their extracted configuration fields match the official source.",
+            "Live retailer prices are excluded from this benchmark and are tested separately by the mission quality gate.",
         ],
     }
 
