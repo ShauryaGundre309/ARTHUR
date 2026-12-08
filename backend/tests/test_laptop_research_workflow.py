@@ -297,3 +297,60 @@ def test_laptop_evidence_extraction_fails_closed_when_candidate_role_is_missing(
     )
     with pytest.raises(mission_executor.MissionExecutionError, match="incomplete"):
         mission_executor._extract_structured_laptop_evidence(context)
+
+
+
+def test_verifier_requires_three_real_candidate_discovery_results():
+    mission = {"goal": "Research laptops for AI/ML and programming"}
+    step = {"title": "Discover three suitable laptop candidates", "description": "Search"}
+    valid = {
+        "results": [
+            {"title": "Lenovo LOQ 15IRX9", "url": "https://www.lenovo.com/loq", "snippet": "Lenovo gaming laptop"},
+            {"title": "Acer Nitro V16", "url": "https://www.acer.com/nitro", "snippet": "Acer gaming laptop"},
+            {"title": "Dell G16", "url": "https://www.dell.com/g16", "snippet": "Dell gaming laptop"},
+        ]
+    }
+    verdict = mission_executor._verify_result(
+        mission, step, "web_search", valid, [], {"query": "laptops India"}
+    )
+    assert verdict["verdict"] == "verified"
+    insufficient = mission_executor._verify_result(
+        mission,
+        step,
+        "web_search",
+        {"results": valid["results"][:2]},
+        [],
+        {"query": "laptops India"},
+    )
+    assert insufficient["verdict"] == "uncertain"
+
+
+def test_verifier_requires_official_gpu_software_search_results():
+    mission = {"goal": "Research laptops for AI/ML and programming"}
+    step = {
+        "title": "Research GPU compute and AI/ML software compatibility",
+        "description": "Search official GPU docs",
+    }
+    valid = mission_executor._verify_result(
+        mission,
+        step,
+        "web_search",
+        {
+            "results": [
+                {"title": "CUDA Guide", "url": "https://docs.nvidia.com/cuda/index.html", "snippet": "CUDA docs"},
+                {"title": "PyTorch CUDA", "url": "https://docs.pytorch.org/docs/stable/notes/cuda.html", "snippet": "PyTorch docs"},
+            ]
+        },
+        [],
+        {"query": "CUDA"},
+    )
+    assert valid["verdict"] == "verified"
+    invalid = mission_executor._verify_result(
+        mission,
+        step,
+        "web_search",
+        {"results": [{"title": "Review", "url": "https://www.notebookcheck.net/review", "snippet": "GPU"}]},
+        [],
+        {"query": "CUDA"},
+    )
+    assert invalid["verdict"] == "uncertain"
