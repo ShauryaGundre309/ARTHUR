@@ -157,7 +157,7 @@ def test_laptop_extraction_and_gpu_search_steps_are_deterministic(monkeypatch):
         mission, discovery_step, []
     )
     assert discovery_action["tool"] == "web_search"
-    assert "AI/ML" in discovery_action["arguments"]["query"]
+    assert "AI ML" in discovery_action["arguments"]["query"]
     assert len(discovery_action["arguments"]["query"]) <= 400
 
     gpu_query = mission_executor._laptop_gpu_compatibility_query([
@@ -375,3 +375,24 @@ def test_laptop_discovery_query_understands_lakh_budgets():
         "Find gaming laptops under 1 lakh for machine learning."
     )
     assert "₹100,000" in query
+
+
+
+def test_candidate_model_and_brand_must_appear_in_the_same_search_result():
+    context = [
+        _saved(
+            "web_search",
+            {
+                "results": [
+                    {"title": "Lenovo gaming laptops", "snippet": "LOQ series", "url": "https://www.lenovo.com"},
+                    {"title": "Acer Nitro V16", "snippet": "RTX gaming notebook", "url": "https://www.acer.com"},
+                ]
+            },
+        )
+    ]
+    assert not mission_executor._candidate_appears_in_search_evidence(
+        "Acer Nitro V16", "lenovo", context
+    )
+    assert mission_executor._candidate_appears_in_search_evidence(
+        "Acer Nitro V16", "acer", context
+    )
