@@ -176,7 +176,7 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
             labels = r"(?:graphics memory|video memory|gpu memory|vram)"
             unit = r"\s*gb"
         elif field == "ram_gb":
-            labels = r"(?:(?:standard|system|installed|configured)\s+)?memory|\bram\b"
+            labels = r"(?:standard\s+memory|system\s+memory|installed\s+memory|configured\s+memory|memory|\bram\b)"
             unit = r"\s*gb"
         elif field == "battery_wh":
             labels = r"(?:battery(?: information| capacity| energy)?|battery life)"
