@@ -22,7 +22,7 @@ NULL_STRINGS = {
     "not available", "unavailable", "not specified", "unspecified",
     "not mentioned", "not found", "cannot determine", "nil", "[]", "{}",
 }
-MAX_SOURCE_CHARS = 6000
+MAX_SOURCE_CHARS = 12000
 
 
 def _compact(value: str) -> str:
