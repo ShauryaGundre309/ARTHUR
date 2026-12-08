@@ -34,8 +34,10 @@ def normalize_observations(
 ) -> list[dict[str, Any]]:
     """Validate model-extracted observations against extracted source provenance.
 
-    allowed_sources maps exact URL -> {source_type, source_id}. The model cannot
-    assign source roles or introduce URLs; both are derived from trusted tool data.
+    allowed_sources maps exact URL -> {source_type, source_id, source_text}.
+    The model cannot assign source roles or introduce URLs; both are derived from
+    trusted tool data. The exact model identifier must also appear literally in
+    that individual source's extracted text, preventing cross-source SKU copying.
     """
     if not isinstance(raw, list):
         raise ValueError("Structured evidence must be a list of observations.")
@@ -64,6 +66,18 @@ def normalize_observations(
         if not _valid_url(url) or url not in allowed_sources:
             raise ValueError(f"Observation {index + 1} cites an unextracted source URL.")
         provenance = allowed_sources[url]
+        source_text = provenance.get("source_text")
+        if not isinstance(source_text, str) or not source_text.strip():
+            raise ValueError(
+                f"Observation {index + 1} has no trusted source text for SKU validation."
+            )
+        normalized_model = " ".join(model.strip().casefold().split())
+        normalized_source_text = " ".join(source_text.casefold().split())
+        if normalized_model not in normalized_source_text:
+            raise ValueError(
+                f"Observation {index + 1} model identifier is not explicitly present "
+                "in its cited source."
+            )
         role = provenance.get("source_type")
         if role not in SOURCE_ROLES:
             raise ValueError(f"Observation {index + 1} has an invalid source role.")
