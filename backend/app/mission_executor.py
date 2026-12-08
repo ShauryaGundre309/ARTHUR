@@ -41,7 +41,9 @@ from app.missions import (
 from app.approvals import get_approval_request
 from app.emergency_stop import EmergencyStopActive, ensure_execution_allowed
 from app.tools import classify_research_source, execute_approved_tool, execute_tool, list_tools
-from app.research_evidence import normalize_observations, evaluate_laptop_quality_gate
+from app.research_evidence import (
+    normalize_observations, evaluate_laptop_quality_gate, apply_exact_sku_scope,
+)
 from app.research_extraction import extract_source_observations
 from app.cloud_ai import is_enabled as cloud_ai_enabled, request_json as cloud_ai_json
 
@@ -1712,8 +1714,10 @@ def _extract_structured_laptop_evidence(
             + (summary or "The pages contained no usable specifications.")
         )
 
+    records, scope_diagnostics = apply_exact_sku_scope(records, sources)
     quality_gate = evaluate_laptop_quality_gate(records)
     quality_gate["extraction_diagnostics"] = diagnostics
+    quality_gate["configuration_scope_diagnostics"] = scope_diagnostics
     quality_gate["supporting_sources"] = _collect_laptop_supporting_sources(
         completed_context, candidate_sources
     )
@@ -1750,6 +1754,8 @@ def _synthesize_from_context(
                 "source_id": source_id,
                 "url": item.get("source_url"),
                 "role": item.get("source_role"),
+                "configuration_scope": item.get("configuration_scope"),
+                "configuration_identifier": item.get("configuration_identifier"),
             }
             compact_records.append({
                 "record_id": item.get("record_id"),
@@ -1759,6 +1765,8 @@ def _synthesize_from_context(
                 "value": item.get("value"),
                 "source_id": source_id,
                 "source_role": item.get("source_role"),
+                "configuration_scope": item.get("configuration_scope"),
+                "configuration_identifier": item.get("configuration_identifier"),
             })
         compact_gate = {
             "passed": quality_gate.get("passed"),
@@ -1770,6 +1778,7 @@ def _synthesize_from_context(
                     "laptop_name": item.get("laptop_name"),
                     "model_number": item.get("model_number"),
                     "source_roles": item.get("source_roles"),
+                    "source_scope_counts": item.get("source_scope_counts"),
                     "matched_configuration_fields": item.get("matched_configuration_fields"),
                     "conflicting_fields": item.get("conflicting_fields"),
                     "price_range_inr": item.get("price_range_inr"),
@@ -1840,7 +1849,11 @@ def _synthesize_from_context(
                 "invent facts, fill gaps from memory, or claim independent verification "
                 "unless the evidence explicitly demonstrates it. Distinguish manufacturer "
                 "specifications, independent reviews, retailer claims, and search snippets. "
-                "If sources disagree or evidence is incomplete, say so. Cite source URLs "
+                "Treat configuration_scope=family as family-level context only; it must never "
+                "establish or override exact-SKU specifications. Treat unverified scope as "
+                "unusable for factual specification claims. Only configuration_scope=exact "
+                "may support claims about the candidate's exact configuration. If sources "
+                "disagree or evidence is incomplete, say so. Cite source URLs "
                 "inline in the answer using only URLs present in the supplied evidence. "
                 "Return one JSON object with exactly these fields: answer (non-empty string), "
                 "sources_used (array of objects with url and supported_claims fields), "
