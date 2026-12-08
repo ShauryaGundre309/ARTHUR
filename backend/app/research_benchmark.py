@@ -1,8 +1,4 @@
-"""Fixed laptop extraction benchmark and field-level accuracy scoring.
-
-The fixture values are frozen reference observations, not live recommendations.
-Price is intentionally unknown because retailer prices are time-sensitive.
-"""
+"""Fixed laptop extraction benchmark with component-aware field scoring."""
 from __future__ import annotations
 
 import re
@@ -23,14 +19,9 @@ LAPTOP_BENCHMARK = (
             "independent_review": "https://www.notebookcheck.net/Lenovo-LOQ-15-review-The-FHD-gaming-laptop-with-an-RTX-4060-from-around-US-1-000.860325.0.html",
         },
         "expected": {
-            "cpu": "i7-13650HX",
-            "gpu": "RTX 4060",
-            "vram_gb": 8,
-            "ram_gb": 16,
-            "storage": "1TB",
-            "display": "FHD 144Hz",
-            "battery_wh": 60,
-            "price_inr": None,
+            "cpu": "i7-13650HX", "gpu": "RTX 4060", "vram_gb": 8,
+            "ram_gb": 16, "storage": "1TB", "display": "FHD 144Hz",
+            "battery_wh": 60, "price_inr": None,
         },
     },
     {
@@ -42,14 +33,9 @@ LAPTOP_BENCHMARK = (
             "independent_review": "https://www.notebookcheck.net/Acer-Nitro-V-16-ANV16-41-review-An-affordable-gaming-laptop-with-a-hitch.928048.0.html",
         },
         "expected": {
-            "cpu": "AMD Ryzen 7 8845HS",
-            "gpu": "NVIDIA GeForce RTX 4060",
-            "vram_gb": 8,
-            "ram_gb": 16,
-            "storage": "1TB",
-            "display": "1920x1200 165Hz",
-            "battery_wh": 57,
-            "price_inr": None,
+            "cpu": "AMD Ryzen 7 8845HS", "gpu": "NVIDIA GeForce RTX 4060",
+            "vram_gb": 8, "ram_gb": 16, "storage": "1TB",
+            "display": "1920x1200 165Hz", "battery_wh": 57, "price_inr": None,
         },
     },
     {
@@ -61,14 +47,9 @@ LAPTOP_BENCHMARK = (
             "independent_review": "https://www.notebookcheck.net/Dell-G16-2024-laptop-review-An-affordable-Alienware-alternative-from-the-same-manufacturer.803280.0.html",
         },
         "expected": {
-            "cpu": "Intel Core i7-13650HX",
-            "gpu": "NVIDIA GeForce RTX 4060",
-            "vram_gb": 8,
-            "ram_gb": 16,
-            "storage": "1TB",
-            "display": "2560x1600 165Hz",
-            "battery_wh": 86,
-            "price_inr": None,
+            "cpu": "Intel Core i7-13650HX", "gpu": "NVIDIA GeForce RTX 4060",
+            "vram_gb": 8, "ram_gb": 16, "storage": "1TB",
+            "display": "2560x1600 165Hz", "battery_wh": 86, "price_inr": None,
         },
     },
 )
@@ -83,19 +64,48 @@ def _numeric(value: Any) -> float | None:
         return None
     if isinstance(value, (int, float)):
         return float(value)
-    match = re.search(r"-?\d+(?:\.\d+)?", str(value).replace(",", ""))
+    text = str(value).strip().casefold()
+    if text in {"", "null", "none", "n/a", "na", "unknown", "not available"}:
+        return None
+    match = re.search(r"-?\d+(?:\.\d+)?", text.replace(",", ""))
     return float(match.group()) if match else None
 
 
 def _storage_gb(value: Any) -> float | None:
     if value is None:
         return None
-    text = str(value).casefold().replace(",", "").strip()
+    text = str(value).casefold().replace(",", "")
+    if text.strip() in {"", "null", "none", "n/a", "na", "unknown"}:
+        return None
     match = re.search(r"(\d+(?:\.\d+)?)\s*(tb|gb)", text)
     if not match:
         return None
     amount = float(match.group(1))
     return amount * 1024 if match.group(2) == "tb" else amount
+
+
+def _display_components(value: Any) -> tuple[str | None, int | None]:
+    """Return resolution and refresh rate; partial values are not complete specs."""
+    text = str(value or "").casefold().replace(",", "")
+    resolution_match = re.search(r"(\d{3,4})\s*[x×]\s*(\d{3,4})", text)
+    resolution = (
+        f"{int(resolution_match.group(1))}x{int(resolution_match.group(2))}"
+        if resolution_match else None
+    )
+    if resolution is None:
+        aliases = {
+            "fhd": "1920x1080", "fullhd": "1920x1080",
+            "wuxga": "1920x1200", "qhd": "2560x1440",
+            "wqxga": "2560x1600", "uhd": "3840x2160",
+        }
+        compact = _normalized_text(text)
+        for alias, dimensions in aliases.items():
+            if alias in compact:
+                resolution = dimensions
+                break
+    refresh_match = re.search(r"(\d{2,3})\s*hz", text)
+    refresh = int(refresh_match.group(1)) if refresh_match else None
+    return resolution, refresh
 
 
 def _field_matches(field: str, predicted: Any, expected: Any) -> bool:
@@ -109,49 +119,85 @@ def _field_matches(field: str, predicted: Any, expected: Any) -> bool:
         actual_size = _storage_gb(predicted)
         expected_size = _storage_gb(expected)
         return actual_size is not None and actual_size == expected_size
+    if field == "display":
+        actual_resolution, actual_refresh = _display_components(predicted)
+        expected_resolution, expected_refresh = _display_components(expected)
+        return (
+            actual_resolution is not None and actual_refresh is not None
+            and actual_resolution == expected_resolution
+            and actual_refresh == expected_refresh
+        )
     expected_text = _normalized_text(expected)
     actual_text = _normalized_text(predicted)
     return bool(expected_text and expected_text in actual_text)
 
 
+def _is_partial_display(value: Any) -> bool:
+    resolution, refresh = _display_components(value)
+    return (resolution is not None) != (refresh is not None)
+
+
+def _matches_candidate(item: dict[str, Any], laptop: dict[str, Any]) -> bool:
+    candidate_key = item.get("candidate_key")
+    if isinstance(candidate_key, str) and candidate_key.strip():
+        return _normalized_text(candidate_key) == _normalized_text(laptop["benchmark_id"])
+    model_number = item.get("model_number")
+    if not isinstance(model_number, str):
+        return False
+    actual = _normalized_text(model_number)
+    expected = _normalized_text(laptop["model_number"])
+    return actual == expected or expected in actual
+
+
 def score_laptop_benchmark(predicted_observations: list[dict[str, Any]]) -> dict[str, Any]:
-    """Score extraction as correct/wrong/unknown with explicit coverage and accuracy."""
+    """Score complete field values; partial display data remains unknown, not wrong."""
     if not isinstance(predicted_observations, list):
         raise ValueError("Predicted benchmark observations must be a list.")
     counts = {"correct": 0, "wrong": 0, "unknown": 0, "not_applicable": 0}
+    partial_count = 0
     laptop_results = []
     for laptop in LAPTOP_BENCHMARK:
-        model = _normalized_text(laptop["model_number"])
         candidates = [
             item for item in predicted_observations
-            if isinstance(item, dict)
-            and isinstance(item.get("model_number"), str)
-            and (
-                _normalized_text(item["model_number"]) == model
-                or model in _normalized_text(item["model_number"])
-            )
+            if isinstance(item, dict) and _matches_candidate(item, laptop)
         ]
         field_results = {}
         for field in BENCHMARK_FIELDS:
             expected = laptop["expected"][field]
             values = [
                 item.get("value") for item in candidates
-                if item.get("field") == field and item.get("value") is not None
+                if item.get("field") == field
+                and item.get("value") is not None
+                and not (
+                    isinstance(item.get("value"), str)
+                    and item["value"].strip().casefold()
+                    in {"", "null", "none", "n/a", "na", "unknown", "not available"}
+                )
             ]
+            source_refs = [
+                {
+                    "url": item.get("source_url"),
+                    "role": item.get("source_role"),
+                }
+                for item in candidates if item.get("field") == field
+            ]
+            completeness = "complete"
             if expected is None:
-                # Deliberately unscored fields must never inflate accuracy.
                 status = "wrong" if values else "not_applicable"
                 predicted = values
             elif not values:
                 status = "unknown"
                 predicted = None
-            elif any(_field_matches(field, value, expected) for value in values) and all(
-                _field_matches(field, value, expected) for value in values
-            ):
+            elif field == "display" and all(_is_partial_display(value) for value in values):
+                status = "unknown"
+                completeness = "partial"
+                partial_count += 1
+                predicted = values
+            elif all(_field_matches(field, value, expected) for value in values):
                 status = "correct"
                 predicted = values
             elif any(_field_matches(field, value, expected) for value in values):
-                status = "wrong"  # contradictory duplicate observations
+                status = "wrong"
                 predicted = values
             else:
                 status = "wrong"
@@ -159,8 +205,10 @@ def score_laptop_benchmark(predicted_observations: list[dict[str, Any]]) -> dict
             counts[status] += 1
             field_results[field] = {
                 "status": status,
+                "completeness": completeness,
                 "expected": expected,
                 "predicted": predicted,
+                "sources": source_refs,
             }
         laptop_results.append({
             "benchmark_id": laptop["benchmark_id"],
@@ -169,6 +217,7 @@ def score_laptop_benchmark(predicted_observations: list[dict[str, Any]]) -> dict
             "sources": laptop["sources"],
             "fields": field_results,
         })
+
     total = sum(counts.values())
     scored_total = counts["correct"] + counts["wrong"] + counts["unknown"]
     known = counts["correct"] + counts["wrong"]
@@ -177,6 +226,7 @@ def score_laptop_benchmark(predicted_observations: list[dict[str, Any]]) -> dict
         "field_count": total,
         "scored_field_count": scored_total,
         "not_applicable_field_count": counts["not_applicable"],
+        "partial_field_count": partial_count,
         "counts": counts,
         "accuracy": counts["correct"] / known if known else None,
         "coverage": known / scored_total if scored_total else 0.0,
