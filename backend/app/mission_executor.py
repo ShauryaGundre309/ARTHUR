@@ -1361,9 +1361,9 @@ def _candidate_appears_in_search_evidence(
     compact_model = re.sub(r"[^a-z0-9]+", "", model.casefold())
     compact_corpus = re.sub(r"[^a-z0-9]+", "", corpus.casefold())
     brand_present = bool(
-        re.search(r"\\b" + re.escape(brand) + r"\\b", corpus, re.IGNORECASE)
-        or re.search(r"\\b" + re.escape(brand) + r"\\.com\\b", corpus, re.IGNORECASE)
-        or re.search(r"\\b" + re.escape(brand) + r"\\b", model, re.IGNORECASE)
+        re.search(r"\b" + re.escape(brand) + r"\b", corpus, re.IGNORECASE)
+        or re.search(r"\b" + re.escape(brand) + r"\.com\b", corpus, re.IGNORECASE)
+        or re.search(r"\b" + re.escape(brand) + r"\b", model, re.IGNORECASE)
     )
     return bool(compact_model and compact_model in compact_corpus and brand_present)
 
@@ -1399,6 +1399,76 @@ def _extract_laptop_urls_for_all_candidates(
             "The source search did not provide nine distinct candidate-role URLs."
         )
     return selected
+
+
+def _extract_gpu_compatibility_urls(
+    completed_context: list[dict[str, Any]],
+) -> list[str]:
+    """Select official GPU framework/driver documentation from the preceding search."""
+    urls = []
+    for step in completed_context:
+        if "gpu compute and ai/ml software compatibility" not in str(
+            step.get("step_title", "")
+        ).casefold():
+            continue
+        tool, result = _saved_step_tool_result(step)
+        if tool != "web_search" or not isinstance(result, dict):
+            continue
+        for item in result.get("results", []):
+            if not isinstance(item, dict):
+                continue
+            url = item.get("url")
+            if not isinstance(url, str) or classify_research_source(url) != "official":
+                continue
+            host = (urlsplit(url).hostname or "").casefold()
+            if not any(
+                host == domain or host.endswith("." + domain)
+                for domain in ("nvidia.com", "amd.com", "pytorch.org")
+            ):
+                continue
+            if url not in urls:
+                urls.append(url)
+    return urls[:3]
+
+
+def _collect_laptop_supporting_sources(
+    completed_context: list[dict[str, Any]],
+    candidate_source_index: dict[str, dict[str, str]],
+) -> list[dict[str, Any]]:
+    """Keep extracted official GPU compatibility docs separate from laptop specs."""
+    supporting = []
+    seen = set()
+    for step in completed_context:
+        if "gpu compatibility" not in str(step.get("step_title", "")).casefold():
+            continue
+        tool, result = _saved_step_tool_result(step)
+        if tool != "web_extract" or not isinstance(result, dict):
+            continue
+        for item in result.get("results", []):
+            if not isinstance(item, dict):
+                continue
+            url = item.get("url")
+            content = item.get("content")
+            if (
+                not isinstance(url, str) or url in seen or url in candidate_source_index
+                or not isinstance(content, str) or not content.strip()
+                or classify_research_source(url) != "official"
+            ):
+                continue
+            host = (urlsplit(url).hostname or "").casefold()
+            if not any(
+                host == domain or host.endswith("." + domain)
+                for domain in ("nvidia.com", "amd.com", "pytorch.org")
+            ):
+                continue
+            supporting.append({
+                "document_id": f"DOC-{len(supporting) + 1:04d}",
+                "url": url,
+                "source_role": "official_gpu_software_documentation",
+                "content": content[:2500],
+            })
+            seen.add(url)
+    return supporting
 
 
 def _extract_structured_laptop_evidence(
