@@ -212,6 +212,52 @@ def web_search(query: str) -> dict[str, Any]:
 
 
 
+# Conservative source-type allowlists. Unknown domains are never promoted to
+# official or independent merely because their page uses those words.
+_OFFICIAL_SOURCE_DOMAINS = (
+    "asus.com", "lenovo.com", "hp.com", "dell.com", "acer.com",
+    "msi.com", "apple.com", "gigabyte.com", "razer.com",
+    "frameworkcomputer.com", "samsung.com", "intel.com", "nvidia.com",
+    "amd.com", "microsoft.com",
+)
+_INDEPENDENT_REVIEW_DOMAINS = (
+    "notebookcheck.net", "notebookcheck.com", "tomshardware.com",
+    "pcmag.com", "rtings.com", "techradar.com", "laptopmag.com",
+    "pcworld.com", "theverge.com", "wired.com", "engadget.com",
+    "arstechnica.com", "digitaltrends.com", "windowscentral.com",
+    "ultrabookreview.com", "laptopmedia.com", "techspot.com",
+    "anandtech.com", "gamersnexus.net",
+)
+_RETAILER_DOMAINS = (
+    "amazon.com", "amazon.in", "flipkart.com", "newegg.com",
+    "bestbuy.com", "walmart.com", "ebay.com", "innova-retail.com",
+    "gadgetveda.com", "thesmartshopper.in",
+)
+
+
+def _host_matches_domain(host: str, domains: tuple[str, ...]) -> bool:
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def classify_research_source(url: str) -> str:
+    """Classify only known domains; unknown sources remain unclassified."""
+    if not isinstance(url, str):
+        return "unclassified"
+    try:
+        host = (urlsplit(url).hostname or "").casefold().rstrip(".")
+    except ValueError:
+        return "unclassified"
+    if not host:
+        return "unclassified"
+    if _host_matches_domain(host, _OFFICIAL_SOURCE_DOMAINS):
+        return "official"
+    if _host_matches_domain(host, _INDEPENDENT_REVIEW_DOMAINS):
+        return "independent_review"
+    if _host_matches_domain(host, _RETAILER_DOMAINS):
+        return "retailer"
+    return "unclassified"
+
+
 def web_extract(urls: list[str]) -> dict[str, Any]:
     """Extract readable page content from bounded public source URLs."""
     if not isinstance(urls, list) or not 1 <= len(urls) <= MAX_EXTRACT_URLS:
@@ -298,6 +344,7 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
             continue
         results.append({
             "url": url[:2000],
+            "source_type": classify_research_source(url),
             "content": content[:MAX_EXTRACT_TEXT_LENGTH],
             "truncated": len(content) > MAX_EXTRACT_TEXT_LENGTH,
         })
