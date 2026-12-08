@@ -149,6 +149,33 @@ def test_laptop_extraction_and_gpu_search_steps_are_deterministic(monkeypatch):
     )
     mission = {"goal": "Research laptops for AI/ML and programming"}
 
+    discovery_step = {
+        "title": "Discover three suitable laptop candidates",
+        "description": "Search for exactly three current laptop models.",
+    }
+    discovery_action = mission_executor._select_action(
+        mission, discovery_step, []
+    )
+    assert discovery_action["tool"] == "web_search"
+    assert "AI/ML" in discovery_action["arguments"]["query"]
+    assert len(discovery_action["arguments"]["query"]) <= 400
+
+    gpu_query = mission_executor._laptop_gpu_compatibility_query([
+        _saved(
+            "web_extract",
+            {
+                "results": [
+                    {"content": "NVIDIA GeForce RTX 4060 Laptop GPU 8GB GDDR6"},
+                    {"content": "AMD Radeon RX 7600S graphics"},
+                ]
+            },
+        )
+    ])
+    assert "RTX 4060" in gpu_query
+    assert "RX 7600S" in gpu_query
+    assert "NVIDIA CUDA" in gpu_query
+    assert "AMD ROCm" in gpu_query
+
     extract_step = {
         "title": "Extract nine candidate-specific evidence pages",
         "description": "Use web_extract; extract one source per role.",
