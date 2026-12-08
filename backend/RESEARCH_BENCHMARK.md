@@ -13,7 +13,7 @@ used by AI/ML laptop research missions.
 
 ## Reference systems
 
-- Lenovo LOQ 15IRX9 (83DV01BHIN)
+- Lenovo LOQ 15 Gen 9 / LOQ 15IRX9 (83DV00FXUS)
 - Acer Nitro V 16 (ANV16-41 family)
 - Dell G16 7630
 
