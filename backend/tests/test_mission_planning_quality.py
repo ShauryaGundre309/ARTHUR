@@ -272,7 +272,12 @@ def test_recommendation_plan_without_final_recommendation_is_repaired(
     mission = mission_executor.plan_mission(goal)
 
     assert len(calls) == 2
-    assert len(mission["steps"]) == 3
+    assert len(mission["steps"]) == 6
+    assert [step["depends_on"] for step in mission["steps"]] == [
+        [], [1], [1, 2], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]
+    ]
+    assert "laptop_source_search_batch" in mission["steps"][1]["description"]
+    assert "one source per role" in mission["steps"][2]["description"]
     assert "recommend" in (
         mission["steps"][-1]["title"] + " " + mission["steps"][-1]["description"]
     ).casefold()
