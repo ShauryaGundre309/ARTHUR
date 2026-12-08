@@ -214,3 +214,60 @@ def test_quality_gate_does_not_treat_different_retail_prices_as_spec_conflicts()
     )
     assert "price_inr" not in result["laptops"][0]["conflicting_fields"]
     assert result["laptops"][0]["price_range_inr"] == [99999.0, 104999.0]
+
+
+
+def test_quality_gate_normalizes_display_aliases_and_vendor_prefixes():
+    source_map = _source_map()
+    for metadata in source_map.values():
+        metadata["candidate_key"] = "Acer Nitro V16"
+        metadata["candidate_name"] = "Acer Nitro V16"
+        metadata["source_text"] += (
+            " Acer Nitro V16 ANV16-41 Ryzen 7 8845HS AMD Ryzen 7 8845HS "
+            "NVIDIA GeForce RTX 4060 Graphics Memory 8GB "
+            "Display WUXGA 165Hz"
+        )
+    items = [
+        {
+            "laptop_name": "Acer Nitro V16",
+            "model_number": model,
+            "field": field,
+            "value": value,
+            "source_url": url,
+            "source_date": None,
+        }
+        for model, url, values in [
+            ("ANV16-41", "https://www.asus.com/specs", {
+                "cpu": "AMD Ryzen 7 8845HS",
+                "gpu": "NVIDIA GeForce RTX 4060",
+                "display": "1920x1200 165Hz",
+            }),
+            ("ANV16-41-R5AT", "https://www.notebookcheck.net/review", {
+                "cpu": "Ryzen 7 8845HS",
+                "gpu": "RTX 4060",
+                "display": "WUXGA 165Hz",
+            }),
+        ]
+        for field, value in values.items()
+    ]
+    # Include a valid price to make the single-candidate test eligible.
+    items.append({
+        "laptop_name": "Acer Nitro V16",
+        "model_number": "ANV16-41-PRICE",
+        "field": "price_inr",
+        "value": 99999,
+        "source_url": "https://www.amazon.in/listing",
+        "source_date": None,
+    })
+    records = normalize_observations(
+        items,
+        source_map,
+        datetime(2026, 12, 8, tzinfo=timezone.utc),
+    )
+    result = evaluate_laptop_quality_gate(
+        records,
+        minimum_laptops=1,
+        now=datetime(2026, 12, 8, tzinfo=timezone.utc),
+    )
+    assert result["laptops"][0]["configuration_match"] is True
+    assert "display" in result["laptops"][0]["matched_configuration_fields"]
