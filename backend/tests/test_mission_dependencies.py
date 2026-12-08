@@ -652,3 +652,112 @@ def test_ollama_json_distinguishes_empty_model_content(monkeypatch):
         mission_executor._ollama_json(
             [{"role": "user", "content": "Check the evidence."}]
         )
+
+
+def test_final_recommendation_step_is_detected_as_internal_synthesis():
+    context = [{"step_number": 1, "saved_result": '{"result": "evidence"}'}]
+
+    assert mission_executor._is_synthesis_step(
+        {"title": "Recommend the best option", "description": "Use evidence."},
+        context,
+    )
+    assert not mission_executor._is_synthesis_step(
+        {"title": "Research options", "description": "Find sources."},
+        context,
+    )
+    assert not mission_executor._is_synthesis_step(
+        {"title": "Recommend the best option", "description": "Use evidence."},
+        [],
+    )
+
+
+def test_synthesis_rejects_source_urls_not_present_in_saved_evidence(monkeypatch):
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda _messages: {
+            "answer": "A recommendation based on evidence.",
+            "sources_used": [{
+                "url": "https://invented.example/specs",
+                "supported_claims": ["A specification"],
+            }],
+            "limitations": ["Some details remain unverified."],
+        },
+    )
+    context = [{
+        "step_number": 1,
+        "saved_result": '{"url": "https://official.example/specs"}',
+    }]
+
+    with pytest.raises(
+        mission_executor.MissionExecutionError,
+        match="URL that was not present in saved evidence",
+    ):
+        mission_executor._synthesize_from_context(
+            {"goal": "Recommend an option."},
+            {"title": "Recommend", "description": "Use saved evidence."},
+            context,
+        )
+
+
+def test_executor_uses_internal_synthesis_for_final_recommendation(
+    dependency_database, monkeypatch
+):
+    selector_calls = []
+    monkeypatch.setitem(
+        tools.TOOLS,
+        "calculator",
+        lambda expression: {"expression": expression, "result": 2},
+    )
+
+    def select_action(_mission, step, _context):
+        selector_calls.append(step["title"])
+        return {"tool": "calculator", "arguments": {"expression": "1 + 1"}}
+
+    synthesis_result = {
+        "answer": "The evidence supports option A, subject to the listed limitations.",
+        "sources_used": [],
+        "limitations": ["The source set is incomplete."],
+    }
+    monkeypatch.setattr(mission_executor, "_select_action", select_action)
+    monkeypatch.setattr(
+        mission_executor,
+        "_synthesize_from_context",
+        lambda _mission, _step, _context: synthesis_result,
+    )
+    monkeypatch.setattr(
+        mission_executor,
+        "_verify_result",
+        lambda **_kwargs: {
+            "verdict": "verified",
+            "reason": "The calculation was independently verified.",
+        },
+    )
+
+    mission = missions.create_mission(
+        "Synthesis regression",
+        "Collect evidence and recommend the best option.",
+        [
+            {
+                "title": "Collect evidence",
+                "description": "Collect the initial evidence.",
+                "depends_on": [],
+            },
+            {
+                "title": "Recommend the best option",
+                "description": "Synthesize completed evidence and explain limitations.",
+                "depends_on": [1],
+            },
+        ],
+    )
+
+    result = mission_executor.execute_mission(mission["id"])
+
+    assert result["status"] == "completed"
+    assert selector_calls == ["Collect evidence"]
+    final_step = result["steps"][1]
+    assert final_step["status"] == "completed"
+    saved = json.loads(final_step["result"])
+    assert saved["tool"] == "mission_synthesis"
+    assert saved["result"] == synthesis_result
+    assert saved["verification"]["verdict"] == "verified"
