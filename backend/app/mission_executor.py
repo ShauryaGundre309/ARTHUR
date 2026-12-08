@@ -2224,6 +2224,113 @@ def _verify_result(
 
 
 
+    if tool_name == "laptop_source_search_batch":
+        candidates = tool_result.get("candidates", []) if isinstance(tool_result, dict) else []
+        if len(candidates) != 3:
+            return {
+                "verdict": "uncertain",
+                "reason": "The role-separated search did not return exactly three candidate records.",
+            }
+        missing = []
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                missing.append("invalid candidate record")
+                continue
+            model = str(candidate.get("model", "unnamed candidate"))
+            buckets = candidate.get("research_by_role", [])
+            present = set()
+            if isinstance(buckets, list):
+                for bucket in buckets:
+                    if not isinstance(bucket, dict):
+                        continue
+                    role = bucket.get("source_role")
+                    results = bucket.get("results")
+                    expected_host_role = {
+                        "official": "official",
+                        "independent_review": "independent_review",
+                        "price": "retailer",
+                    }.get(role)
+                    if expected_host_role and isinstance(results, list) and any(
+                        isinstance(item, dict)
+                        and classify_research_source(item.get("url")) == expected_host_role
+                        for item in results
+                    ):
+                        present.add(role)
+            for role in {"official", "independent_review", "price"} - present:
+                missing.append(f"{model}: {role}")
+        if missing:
+            return {
+                "verdict": "uncertain",
+                "reason": "Candidate source search is incomplete: " + ", ".join(missing[:9]),
+            }
+        return {
+            "verdict": "verified",
+            "reason": (
+                "Three candidate models each have separate official, independent-review, "
+                "and retailer-price search results. These are source leads, not verified facts."
+            ),
+        }
+
+    if tool_name == "web_extract" and _is_laptop_research_goal(mission.get("goal", "")):
+        step_text_for_extraction = (
+            f"{step.get('title', '')} {step.get('description', '')}"
+        ).casefold()
+        extracted_results = (
+            tool_result.get("results", []) if isinstance(tool_result, dict) else []
+        )
+        extracted_by_url = {
+            item.get("url"): item for item in extracted_results
+            if isinstance(item, dict) and isinstance(item.get("url"), str)
+            and isinstance(item.get("content"), str) and item.get("content").strip()
+        }
+        if "nine urls" in step_text_for_extraction or "one source per role" in step_text_for_extraction:
+            source_index, candidates = _laptop_batch_source_index(completed_context)
+            missing = []
+            for candidate in candidates:
+                candidate_key = candidate["candidate_key"]
+                for role in ("official", "independent_review", "price"):
+                    found = any(
+                        url in extracted_by_url
+                        and metadata["candidate_key"].casefold() == candidate_key.casefold()
+                        and metadata["source_role"] == role
+                        for url, metadata in source_index.items()
+                    )
+                    if not found:
+                        missing.append(f"{candidate_key}: {role}")
+            if len(candidates) != 3 or missing:
+                return {
+                    "verdict": "uncertain",
+                    "reason": (
+                        "The extracted pages do not cover every candidate and evidence role: "
+                        + ", ".join(missing[:9])
+                    ),
+                }
+            return {
+                "verdict": "verified",
+                "reason": (
+                    "Nine candidate-linked pages were extracted: one official specification, "
+                    "one independent review, and one retailer price source for each of three laptops."
+                ),
+            }
+        if "gpu compatibility" in step_text_for_extraction:
+            official_docs = [
+                item for item in extracted_by_url.values()
+                if classify_research_source(item.get("url")) == "official"
+                and any(
+                    (urlsplit(item.get("url", "")).hostname or "").casefold().endswith(domain)
+                    for domain in ("nvidia.com", "amd.com", "pytorch.org")
+                )
+            ]
+            if not official_docs:
+                return {
+                    "verdict": "uncertain",
+                    "reason": "No official NVIDIA, AMD, or PyTorch GPU software documentation was extracted.",
+                }
+            return {
+                "verdict": "verified",
+                "reason": "Official GPU software documentation pages were extracted for evidence-bound synthesis.",
+            }
+
     # A step that explicitly asks for official specifications AND independent
     # reviews must contain both source classes. Retailer pages and snippets do
     # not satisfy either requirement by themselves.
