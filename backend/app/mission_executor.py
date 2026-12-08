@@ -1367,17 +1367,7 @@ def _candidate_appears_in_search_evidence(
             )
             compact_evidence = re.sub(r"[^a-z0-9]+", "", evidence.casefold())
             brand_present = bool(
-                re.search(r"\\b" + re.escape(brand_token) + r"\\b", evidence, re.IGNORECASE)
-                or re.search(
-                    r"\\b" + re.escape(brand_token) + r"\\.com\\b",
-                    evidence,
-                    re.IGNORECASE,
-                )
-                or re.search(
-                    r"\\b" + re.escape(brand_token) + r"\\b",
-                    model,
-                    re.IGNORECASE,
-                )
+                re.search(r"\b" + re.escape(brand_token) + r"\b", evidence, re.IGNORECASE)
             )
             if compact_model in compact_evidence and brand_present:
                 return True
