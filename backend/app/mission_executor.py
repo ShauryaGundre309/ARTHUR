@@ -1476,7 +1476,27 @@ def _extract_structured_laptop_evidence(
     completed_context: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Extract each saved web page independently and enforce evidence per candidate."""
-    candidate_sources, _candidates = _laptop_batch_source_index(completed_context)
+    candidate_sources, candidates = _laptop_batch_source_index(completed_context)
+    if len(candidates) != 3:
+        raise MissionExecutionError(
+            "Laptop evidence must contain exactly three candidates from the batch source search."
+        )
+    required_pairs = {
+        (candidate["candidate_key"].casefold(), role)
+        for candidate in candidates
+        for role in ("official", "independent_review", "price")
+    }
+    indexed_pairs = {
+        (metadata["candidate_key"].casefold(), metadata["source_role"])
+        for metadata in candidate_sources.values()
+    }
+    if not required_pairs.issubset(indexed_pairs):
+        missing = sorted(required_pairs - indexed_pairs)
+        raise MissionExecutionError(
+            "Laptop source search is incomplete; missing candidate evidence roles: "
+            + ", ".join(f"{candidate}: {role}" for candidate, role in missing)
+        )
+
     sources = []
     seen_urls = set()
 
@@ -1519,10 +1539,15 @@ def _extract_structured_laptop_evidence(
             })
             seen_urls.add(url)
 
-    if not sources:
+    extracted_pairs = {
+        (source["candidate_key"].casefold(), source["source_type"])
+        for source in sources if isinstance(source.get("candidate_key"), str)
+    }
+    if not required_pairs.issubset(extracted_pairs):
+        missing = sorted(required_pairs - extracted_pairs)
         raise MissionExecutionError(
-            "Laptop research has no successfully extracted source pages. Complete the "
-            "role-separated source search and extract one source per candidate and role."
+            "Laptop page extraction did not return one successful source per candidate and role: "
+            + ", ".join(f"{candidate}: {role}" for candidate, role in missing)
         )
 
     records, diagnostics = extract_source_observations(
