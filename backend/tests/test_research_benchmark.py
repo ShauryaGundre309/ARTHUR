@@ -113,7 +113,7 @@ def test_null_like_strings_are_not_scored_as_wrong_specifications():
 
 def test_benchmark_uses_trusted_candidate_key_when_source_identifiers_differ():
     predictions = [{
-        "candidate_key": "lenovo-loq-15irx9",
+        "candidate_key": "lenovo-loq-15-gen-9",
         "model_number": "83DV00FXUS",
         "field": "cpu",
         "value": "Intel Core i7-13650HX",
@@ -128,12 +128,12 @@ def test_benchmark_uses_trusted_candidate_key_when_source_identifiers_differ():
 def test_benchmark_matches_cpu_and_gpu_core_ids_without_vendor_prefix():
     predictions = [
         {
-            "model_number": "ANV16-41",
+            "model_number": "ANV16-41-R5J0",
             "field": "cpu",
             "value": "Ryzen 7 8845HS",
         },
         {
-            "model_number": "ANV16-41",
+            "model_number": "ANV16-41-R5J0",
             "field": "gpu",
             "value": "RTX 4060 Laptop GPU",
         },
