@@ -364,6 +364,69 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
     }
 
 
+def laptop_source_search(model: str, brand: str) -> dict[str, Any]:
+    """Search separately for official specs, independent reviews, and Indian prices."""
+    if not isinstance(model, str) or not model.strip() or len(model) > 180:
+        raise ValueError("Provide a specific laptop model name.")
+    if not isinstance(brand, str) or not brand.strip():
+        raise ValueError("Provide the laptop manufacturer.")
+    brand_domains = {
+        "asus": ["asus.com"],
+        "lenovo": ["lenovo.com"],
+        "hp": ["hp.com"],
+        "dell": ["dell.com"],
+        "acer": ["acer.com"],
+        "msi": ["msi.com"],
+        "apple": ["apple.com"],
+        "gigabyte": ["gigabyte.com"],
+        "samsung": ["samsung.com"],
+    }
+    brand_key = brand.strip().casefold()
+    official_domains = brand_domains.get(brand_key)
+    if not official_domains:
+        raise ValueError("Manufacturer is not in the supported official-domain allowlist.")
+    role_queries = {
+        "official": f'"{model.strip()}" specifications',
+        "independent_review": f'"{model.strip()}" laptop review',
+        "price": f'"{model.strip()}" price India',
+    }
+    role_domains = {
+        "official": official_domains,
+        "independent_review": [
+            "notebookcheck.net", "notebookcheck.com", "rtings.com",
+            "tomshardware.com", "techradar.com", "laptopmag.com",
+            "gadgets360.com", "pcmag.com", "pcworld.com",
+        ],
+        "price": ["amazon.in", "flipkart.com"],
+    }
+    output = []
+    for role, query in role_queries.items():
+        domain_filter = " OR ".join(f"site:{domain}" for domain in role_domains[role])
+        result = web_search(f"{query} ({domain_filter})")
+        accepted = []
+        for item in result["results"]:
+            host_type = classify_research_source(item["url"])
+            allowed = (
+                host_type == "official" and role == "official"
+                or host_type == "independent_review" and role == "independent_review"
+                or host_type == "retailer" and role == "price"
+            )
+            if allowed:
+                accepted.append({**item, "source_role": role})
+        output.append({
+            "source_role": role,
+            "query": query,
+            "candidate_count": len(accepted),
+            "results": accepted,
+        })
+    return {
+        "model": model.strip(),
+        "brand": brand_key,
+        "research_by_role": output,
+        "note": "Candidates are role-filtered by domain; page content and exact configuration still require extraction and validation.",
+    }
+
+
 # Only explicitly registered tools are available.
 ToolFunction = Callable[..., dict[str, Any]]
 
@@ -371,6 +434,7 @@ TOOLS: dict[str, ToolFunction] = {
     "calculator": calculate,
     "web_search": web_search,
     "web_extract": web_extract,
+    "laptop_source_search": laptop_source_search,
 }
 
 
@@ -401,6 +465,14 @@ def list_tools() -> list[dict[str, str]]:
                 "primary sources and verify claims."
             ),
         },
+        {
+            "name": "laptop_source_search",
+            "description": (
+                "Search one laptop model separately for official manufacturer specifications, "
+                "independent reviews, and Indian retailer prices. Requires model and brand. "
+                "Brand must be in the supported manufacturer allowlist."
+            ),
+        },
     ]
 
 
@@ -418,6 +490,8 @@ def _validate_tool_arguments(name: str, arguments: dict[str, Any]) -> None:
         raise ValueError(
             "Web extraction requires exactly one argument: urls."
         )
+    if name == "laptop_source_search" and set(arguments) != {"model", "brand"}:
+        raise ValueError("Laptop source search requires exactly model and brand.")
 
 
 def _run_registered_tool(
