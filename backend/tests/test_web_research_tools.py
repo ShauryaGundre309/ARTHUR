@@ -100,3 +100,33 @@ def test_web_extract_is_registered_and_allowed():
 def test_web_extract_argument_schema_is_exact():
     with pytest.raises(ValueError, match="exactly one argument"):
         tools._validate_tool_arguments("web_extract", {"url": "https://example.com"})
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("https://www.asus.com/laptops/specs", "official"),
+    ("https://www.notebookcheck.net/review", "independent_review"),
+    ("https://www.flipkart.com/product", "retailer"),
+    ("https://unknown-review-site.example/laptop", "unclassified"),
+    ("https://not-asus.com/laptop", "unclassified"),
+])
+def test_research_source_classification_is_conservative(url, expected):
+    assert tools.classify_research_source(url) == expected
+
+
+def test_web_extract_includes_conservative_source_type(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    monkeypatch.setattr(
+        tools.httpx,
+        "post",
+        lambda *_args, **_kwargs: FakeResponse({
+            "results": [{
+                "url": "https://www.notebookcheck.net/review",
+                "raw_content": "Independent laptop review content",
+            }],
+            "failed_results": [],
+        }),
+    )
+
+    result = tools.web_extract(["https://www.notebookcheck.net/review"])
+
+    assert result["results"][0]["source_type"] == "independent_review"
