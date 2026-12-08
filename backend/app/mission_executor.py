@@ -1429,12 +1429,14 @@ def _laptop_gpu_compatibility_query(completed_context: list[dict[str, Any]]) -> 
                 models.append(name)
     model_text = ", ".join(models[:3]) if models else "the three discovered laptop GPUs"
     vendors = []
-    if re.search(r"\b(?:rtx|geforce|nvidia)\b", corpus, re.IGNORECASE):
+    if any("rtx" in item.casefold() or "geforce" in item.casefold() for item in models):
         vendors.append("NVIDIA CUDA")
-    if re.search(r"\b(?:radeon|rocm|amd)\b", corpus, re.IGNORECASE):
+    if any("radeon" in item.casefold() for item in models):
         vendors.append("AMD ROCm")
+    if any("arc" in item.casefold() for item in models):
+        vendors.append("Intel oneAPI and PyTorch XPU")
     if not vendors:
-        vendors = ["NVIDIA CUDA", "AMD ROCm"]
+        vendors = ["NVIDIA CUDA", "AMD ROCm", "Intel oneAPI/PyTorch XPU"]
     query = (
         f"Official GPU compute compatibility for {model_text}; "
         f"{' and '.join(vendors)} supported GPU list, official PyTorch installation "
@@ -1464,7 +1466,7 @@ def _extract_gpu_compatibility_urls(
             host = (urlsplit(url).hostname or "").casefold()
             if not any(
                 host == domain or host.endswith("." + domain)
-                for domain in ("nvidia.com", "amd.com", "pytorch.org")
+                for domain in ("nvidia.com", "amd.com", "intel.com", "pytorch.org")
             ):
                 continue
             if url not in urls:
@@ -1499,7 +1501,7 @@ def _collect_laptop_supporting_sources(
             host = (urlsplit(url).hostname or "").casefold()
             if not any(
                 host == domain or host.endswith("." + domain)
-                for domain in ("nvidia.com", "amd.com", "pytorch.org")
+                for domain in ("nvidia.com", "amd.com", "intel.com", "pytorch.org")
             ):
                 continue
             supporting.append({
@@ -1916,7 +1918,7 @@ def _select_action(
             urls = _extract_gpu_compatibility_urls(completed_context)
             if not urls:
                 raise MissionExecutionError(
-                    "No official NVIDIA, AMD, or PyTorch compatibility documentation "
+                    "No official NVIDIA, AMD, Intel, or PyTorch compatibility documentation "
                     "was found in the preceding GPU software search."
                 )
             return {"tool": "web_extract", "arguments": {"urls": urls[:3]}}
@@ -2493,7 +2495,7 @@ def _verify_result(
                 if classify_research_source(item.get("url")) == "official"
                 and any(
                     (urlsplit(item.get("url", "")).hostname or "").casefold().endswith(domain)
-                    for domain in ("nvidia.com", "amd.com", "pytorch.org")
+                    for domain in ("nvidia.com", "amd.com", "intel.com", "pytorch.org")
                 )
             ]
             if not official_docs:
