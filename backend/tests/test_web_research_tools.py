@@ -173,7 +173,7 @@ def test_laptop_source_search_is_registered_and_allowed():
 
 
 
-def test_laptop_source_search_batch_searches_three_models_and_caps_each_role():
+def test_laptop_source_search_batch_searches_three_models_and_caps_each_role(monkeypatch):
     calls = []
 
     def fake_search(model, brand):
