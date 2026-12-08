@@ -64,10 +64,14 @@ def test_web_extract_returns_source_content_and_failure_count(monkeypatch):
         })
 
     monkeypatch.setattr(tools.httpx, "post", fake_post)
-    result = tools.web_extract(["https://manufacturer.example/specs"])
+    result = tools.web_extract([
+        "https://manufacturer.example/specs",
+        "https://broken.example",
+    ])
 
     assert captured["url"] == tools.TAVILY_EXTRACT_URL
     assert captured["json"]["extract_depth"] == "advanced"
+    assert result["requested_count"] == 2
     assert result["extracted_count"] == 1
     assert result["failed_count"] == 1
     assert result["failed_results"] == [{
