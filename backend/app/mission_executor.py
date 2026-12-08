@@ -2401,6 +2401,63 @@ def _verify_result(
 
 
 
+    if tool_name == "web_search" and _is_laptop_research_goal(mission.get("goal", "")):
+        step_title = str(step.get("title", "")).casefold()
+        search_results = (
+            tool_result.get("results", []) if isinstance(tool_result, dict) else []
+        )
+        valid_results = [
+            item for item in search_results
+            if isinstance(item, dict)
+            and isinstance(item.get("url"), str)
+            and item["url"].startswith(("https://", "http://"))
+            and (
+                isinstance(item.get("title"), str) and item["title"].strip()
+                or isinstance(item.get("snippet"), str) and item.get("snippet").strip()
+            )
+        ]
+        if step_title == "discover three suitable laptop candidates":
+            unique_urls = {item["url"] for item in valid_results}
+            if len(unique_urls) < 3:
+                return {
+                    "verdict": "uncertain",
+                    "reason": (
+                        "Candidate discovery returned fewer than three distinct, "
+                        "usable laptop search results. Broaden the search before shortlisting."
+                    ),
+                }
+            return {
+                "verdict": "verified",
+                "reason": (
+                    f"Candidate discovery returned {len(unique_urls)} distinct usable search "
+                    "results. The next step must validate exactly three models against these results."
+                ),
+            }
+        if step_title == "research gpu compute and ai/ml software compatibility":
+            official_gpu_results = []
+            for item in valid_results:
+                host = (urlsplit(item["url"]).hostname or "").casefold()
+                if classify_research_source(item["url"]) == "official" and any(
+                    host == domain or host.endswith("." + domain)
+                    for domain in ("nvidia.com", "amd.com", "intel.com", "pytorch.org")
+                ):
+                    official_gpu_results.append(item)
+            if not official_gpu_results:
+                return {
+                    "verdict": "uncertain",
+                    "reason": (
+                        "The GPU compatibility search did not find official NVIDIA, AMD, "
+                        "Intel, or PyTorch documentation leads."
+                    ),
+                }
+            return {
+                "verdict": "verified",
+                "reason": (
+                    f"Found {len(official_gpu_results)} official GPU software-documentation "
+                    "leads. The next step will extract the pages before making compatibility claims."
+                ),
+            }
+
     if tool_name == "laptop_source_search_batch":
         candidates = tool_result.get("candidates", []) if isinstance(tool_result, dict) else []
         if len(candidates) != 3:
