@@ -114,7 +114,7 @@ def test_quality_gate_requires_three_overlapping_configuration_fields():
     )
     assert result["passed"] is False
     assert result["laptops"][0]["configuration_match"] is False
-    assert "exact configuration match between official and review sources" in (
+    assert "matching CPU, GPU, and at least one additional configuration field across official and review sources" in (
         result["laptops"][0]["missing_requirements"]
     )
 
