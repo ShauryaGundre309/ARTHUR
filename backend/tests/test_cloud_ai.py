@@ -46,7 +46,12 @@ def test_cloud_ai_request_uses_budget_and_records_actual_usage(monkeypatch, tmp_
     assert result == {"verdict": "verified"}
     assert len(calls) == 1
     assert calls[0][1]["json"]["model"] == "gpt-6.2-sol"
-    assert calls[0][1]["json"]["response_format"] == {"type": "json_object"}
+    response_format = calls[0][1]["json"]["response_format"]
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["name"] == "arthur_research_verification"
+    assert response_format["json_schema"]["schema"]["properties"]["verdict"]["enum"] == [
+        "verified", "not_verified", "uncertain"
+    ]
 
     connection = sqlite3.connect(cloud_ai.DB_PATH)
     row = connection.execute(
