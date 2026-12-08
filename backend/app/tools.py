@@ -52,7 +52,7 @@ MAX_SEARCH_QUERY_LENGTH = 400
 MAX_SEARCH_RESULTS = 8
 MAX_RESULT_TEXT_LENGTH = 1800
 MAX_EXTRACT_URLS = 10
-MAX_EXTRACT_TEXT_LENGTH = 3000
+MAX_EXTRACT_TEXT_LENGTH = 6000
 TAVILY_URL = "https://api.tavily.com/search"
 TAVILY_EXTRACT_URL = "https://api.tavily.com/extract"
 
@@ -521,7 +521,7 @@ def list_tools() -> list[dict[str, str]]:
         {
             "name": "web_extract",
             "description": (
-                "Extract readable page text from 1 to 5 public HTTP(S) source URLs. "
+                "Extract readable page text from 1 to 10 public HTTP(S) source URLs. "
                 "Requires exactly one argument: urls (a list of URLs). Returns bounded "
                 "page content and extraction failures. Use after web_search to inspect "
                 "primary sources and verify claims."
