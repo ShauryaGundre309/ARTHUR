@@ -581,7 +581,7 @@ def _build_laptop_research_workflow(goal: str) -> list[dict[str, Any]]:
             "description": (
                 "Use web_search to investigate the exact GPU models found in the extracted "
                 "laptop evidence. Prioritize official NVIDIA CUDA and PyTorch documentation "
-                "for NVIDIA GPUs, and AMD ROCm/PyTorch documentation for AMD GPUs. Search for "
+                "for NVIDIA GPUs, AMD ROCm/PyTorch documentation for AMD GPUs, and Intel oneAPI/XPU documentation for Intel GPUs. Search for "
                 "framework support, driver/software compatibility, and known limitations. "
                 "Treat search snippets as leads only; do not claim compatibility is verified "
                 "until official pages are extracted."
@@ -1463,6 +1463,14 @@ def _extract_gpu_compatibility_urls(
             url = item.get("url")
             if not isinstance(url, str) or classify_research_source(url) != "official":
                 continue
+            relevance_text = " ".join(
+                str(item.get(key, "")) for key in ("title", "snippet", "url")
+            ).casefold()
+            if not any(
+                term in relevance_text
+                for term in ("gpu", "cuda", "rocm", "pytorch", "compute capability", "xpu", "oneapi")
+            ):
+                continue
             host = (urlsplit(url).hostname or "").casefold()
             if not any(
                 host == domain or host.endswith("." + domain)
@@ -1496,6 +1504,10 @@ def _collect_laptop_supporting_sources(
                 not isinstance(url, str) or url in seen or url in candidate_source_index
                 or not isinstance(content, str) or not content.strip()
                 or classify_research_source(url) != "official"
+                or not any(
+                    term in content.casefold()
+                    for term in ("gpu", "cuda", "rocm", "pytorch", "compute capability", "xpu", "oneapi")
+                )
             ):
                 continue
             host = (urlsplit(url).hostname or "").casefold()
@@ -2490,9 +2502,19 @@ def _verify_result(
             official_gpu_results = []
             for item in valid_results:
                 host = (urlsplit(item["url"]).hostname or "").casefold()
-                if classify_research_source(item["url"]) == "official" and any(
-                    host == domain or host.endswith("." + domain)
-                    for domain in ("nvidia.com", "amd.com", "intel.com", "pytorch.org")
+                relevance_text = " ".join(
+                    str(item.get(key, "")) for key in ("title", "snippet", "url")
+                ).casefold()
+                if (
+                    classify_research_source(item["url"]) == "official"
+                    and any(
+                        host == domain or host.endswith("." + domain)
+                        for domain in ("nvidia.com", "amd.com", "intel.com", "pytorch.org")
+                    )
+                    and any(
+                        term in relevance_text
+                        for term in ("gpu", "cuda", "rocm", "pytorch", "compute capability", "xpu", "oneapi")
+                    )
                 ):
                     official_gpu_results.append(item)
             if not official_gpu_results:
@@ -2607,11 +2629,15 @@ def _verify_result(
                     (urlsplit(item.get("url", "")).hostname or "").casefold().endswith(domain)
                     for domain in ("nvidia.com", "amd.com", "intel.com", "pytorch.org")
                 )
+                and any(
+                    term in str(item.get("content", "")).casefold()
+                    for term in ("gpu", "cuda", "rocm", "pytorch", "compute capability", "xpu", "oneapi")
+                )
             ]
             if not official_docs:
                 return {
                     "verdict": "uncertain",
-                    "reason": "No official NVIDIA, AMD, or PyTorch GPU software documentation was extracted.",
+                    "reason": "No relevant official NVIDIA, AMD, Intel, or PyTorch GPU software documentation was extracted.",
                 }
             return {
                 "verdict": "verified",
