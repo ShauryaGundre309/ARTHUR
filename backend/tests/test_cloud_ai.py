@@ -132,3 +132,25 @@ def test_mission_research_reasoning_stays_local_when_cloud_disabled(monkeypatch)
         [{"role": "user", "content": "verify evidence"}],
         purpose="verification",
     ) == {"provider": "ollama"}
+
+
+def test_cloud_failure_does_not_silently_fall_back_to_ollama(monkeypatch):
+    from app import mission_executor
+
+    monkeypatch.setattr(mission_executor, "cloud_ai_enabled", lambda: True)
+
+    def fail_cloud(messages, purpose):
+        raise cloud_ai.CloudAIError("budget blocked")
+
+    monkeypatch.setattr(mission_executor, "cloud_ai_json", fail_cloud)
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda messages: pytest.fail("Must not silently downgrade after cloud failure"),
+    )
+
+    with pytest.raises(cloud_ai.CloudAIError, match="budget blocked"):
+        mission_executor._research_reasoning_json(
+            [{"role": "user", "content": "verify evidence"}],
+            purpose="verification",
+        )
