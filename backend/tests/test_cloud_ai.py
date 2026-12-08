@@ -89,3 +89,46 @@ def test_cloud_ai_rejects_oversized_prompt_without_network(monkeypatch, tmp_path
             purpose="synthesis",
         )
     assert calls == []
+
+
+def test_mission_research_reasoning_uses_cloud_only_when_enabled(monkeypatch):
+    from app import mission_executor
+
+    calls = []
+    monkeypatch.setattr(mission_executor, "cloud_ai_enabled", lambda: True)
+    monkeypatch.setattr(
+        mission_executor,
+        "cloud_ai_json",
+        lambda messages, purpose: calls.append((messages, purpose)) or {"ok": True},
+    )
+    monkeypatch.setattr(
+        mission_executor,
+        "_ollama_json",
+        lambda messages: pytest.fail("Ollama must not be used when cloud mode is enabled"),
+    )
+
+    result = mission_executor._research_reasoning_json(
+        [{"role": "user", "content": "verify evidence"}],
+        purpose="verification",
+    )
+    assert result == {"ok": True}
+    assert calls[0][1] == "verification"
+
+
+def test_mission_research_reasoning_stays_local_when_cloud_disabled(monkeypatch):
+    from app import mission_executor
+
+    monkeypatch.setattr(mission_executor, "cloud_ai_enabled", lambda: False)
+    monkeypatch.setattr(
+        mission_executor, "_ollama_json", lambda messages: {"provider": "ollama"}
+    )
+    monkeypatch.setattr(
+        mission_executor,
+        "cloud_ai_json",
+        lambda *args, **kwargs: pytest.fail("Cloud provider must remain unused"),
+    )
+
+    assert mission_executor._research_reasoning_json(
+        [{"role": "user", "content": "verify evidence"}],
+        purpose="verification",
+    ) == {"provider": "ollama"}
