@@ -41,6 +41,7 @@ from app.approvals import get_approval_request
 from app.emergency_stop import EmergencyStopActive, ensure_execution_allowed
 from app.tools import classify_research_source, execute_approved_tool, execute_tool, list_tools
 from app.research_evidence import normalize_observations, evaluate_laptop_quality_gate
+from app.research_extraction import extract_source_observations
 from app.cloud_ai import is_enabled as cloud_ai_enabled, request_json as cloud_ai_json
 
 
@@ -1172,78 +1173,222 @@ def _is_laptop_research_goal(goal: str) -> bool:
     )
 
 
+def _saved_step_tool_result(step: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+    raw = step.get("saved_result")
+    if not isinstance(raw, str):
+        return None, None
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return None, None
+    if not isinstance(parsed, dict):
+        return None, None
+    tool = parsed.get("tool")
+    result = parsed.get("result")
+    return (
+        tool if isinstance(tool, str) else None,
+        result if isinstance(result, dict) else None,
+    )
+
+
+def _laptop_batch_source_index(
+    completed_context: list[dict[str, Any]],
+) -> tuple[dict[str, dict[str, str]], list[dict[str, str]]]:
+    """Recover trusted candidate-to-source associations from our search tool output."""
+    source_index: dict[str, dict[str, str]] = {}
+    ambiguous_urls: set[str] = set()
+    candidate_index: dict[str, dict[str, str]] = {}
+
+    for step in completed_context:
+        tool, result = _saved_step_tool_result(step)
+        if tool == "laptop_source_search_batch":
+            candidates = result.get("candidates", [])
+        elif tool == "laptop_source_search":
+            candidates = [result]
+        else:
+            continue
+        if not isinstance(candidates, list):
+            continue
+
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            model = candidate.get("model")
+            brand = candidate.get("brand")
+            buckets = candidate.get("research_by_role")
+            if (
+                not isinstance(model, str) or not model.strip()
+                or not isinstance(brand, str) or not brand.strip()
+                or not isinstance(buckets, list)
+            ):
+                continue
+            candidate_key = model.strip()
+            candidate_index[candidate_key.casefold()] = {
+                "candidate_key": candidate_key,
+                "candidate_name": candidate_key,
+                "brand": brand.strip(),
+            }
+            for bucket in buckets:
+                if not isinstance(bucket, dict):
+                    continue
+                role = bucket.get("source_role")
+                results = bucket.get("results")
+                if role not in {"official", "independent_review", "price"} or not isinstance(results, list):
+                    continue
+                expected_host_role = {
+                    "official": "official",
+                    "independent_review": "independent_review",
+                    "price": "retailer",
+                }[role]
+                for item in results:
+                    if not isinstance(item, dict) or not isinstance(item.get("url"), str):
+                        continue
+                    url = item["url"]
+                    if classify_research_source(url) != expected_host_role:
+                        continue
+                    prior = source_index.get(url)
+                    association = {
+                        "candidate_key": candidate_key,
+                        "candidate_name": candidate_key,
+                        "source_role": role,
+                    }
+                    if prior and prior["candidate_key"].casefold() != candidate_key.casefold():
+                        ambiguous_urls.add(url)
+                    else:
+                        source_index[url] = association
+
+    for url in ambiguous_urls:
+        source_index.pop(url, None)
+    return source_index, list(candidate_index.values())
+
+
+def _candidate_appears_in_search_evidence(
+    model: str,
+    brand: str,
+    completed_context: list[dict[str, Any]],
+) -> bool:
+    """Require every batch candidate to be named in an earlier web-search result."""
+    snippets = []
+    for step in completed_context:
+        tool, result = _saved_step_tool_result(step)
+        if tool != "web_search" or not isinstance(result, dict):
+            continue
+        for item in result.get("results", []):
+            if isinstance(item, dict):
+                snippets.extend(str(item.get(key, "")) for key in ("title", "snippet", "url"))
+    corpus = " ".join(snippets)
+    compact_model = re.sub(r"[^a-z0-9]+", "", model.casefold())
+    compact_corpus = re.sub(r"[^a-z0-9]+", "", corpus.casefold())
+    brand_present = bool(
+        re.search(r"\\b" + re.escape(brand) + r"\\b", corpus, re.IGNORECASE)
+        or re.search(r"\\b" + re.escape(brand) + r"\\.com\\b", corpus, re.IGNORECASE)
+        or re.search(r"\\b" + re.escape(brand) + r"\\b", model, re.IGNORECASE)
+    )
+    return bool(compact_model and compact_model in compact_corpus and brand_present)
+
+
+def _extract_laptop_urls_for_all_candidates(
+    completed_context: list[dict[str, Any]],
+) -> list[str]:
+    """Select exactly one trusted source URL for each candidate and each evidence role."""
+    source_index, candidates = _laptop_batch_source_index(completed_context)
+    if len(candidates) != 3:
+        raise MissionExecutionError(
+            "The laptop source search must contain exactly three discovered candidates."
+        )
+    selected = []
+    for candidate in candidates:
+        key = candidate["candidate_key"]
+        for role in ("official", "independent_review", "price"):
+            url = next(
+                (
+                    candidate_url for candidate_url, metadata in source_index.items()
+                    if metadata["candidate_key"].casefold() == key.casefold()
+                    and metadata["source_role"] == role
+                ),
+                None,
+            )
+            if url is None:
+                raise MissionExecutionError(
+                    f"No {role.replace('_', ' ')} source was found for candidate {key!r}."
+                )
+            selected.append(url)
+    if len(set(selected)) != 9:
+        raise MissionExecutionError(
+            "The source search did not provide nine distinct candidate-role URLs."
+        )
+    return selected
+
+
 def _extract_structured_laptop_evidence(
     completed_context: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Extract candidate observations, then validate provenance and quality in code."""
-    source_map: dict[str, dict[str, str]] = {}
-    source_payload = []
+    """Extract each saved web page independently and enforce evidence per candidate."""
+    candidate_sources, _candidates = _laptop_batch_source_index(completed_context)
+    sources = []
+    seen_urls = set()
+
     for step in completed_context:
-        raw = step.get("saved_result")
-        if not isinstance(raw, str):
+        tool, result = _saved_step_tool_result(step)
+        # Search snippets are discovery leads only. Only successful page
+        # extraction can contribute specification or price observations.
+        if tool != "web_extract" or not isinstance(result, dict):
             continue
-        try:
-            parsed = json.loads(raw)
-        except (TypeError, ValueError):
-            continue
-        if not isinstance(parsed, dict):
-            continue
-        tool_result = parsed.get("result", parsed)
-        extracted = tool_result.get("results", []) if isinstance(tool_result, dict) else []
-        for item in extracted:
+        for item in result.get("results", []):
             if not isinstance(item, dict):
                 continue
             url = item.get("url")
-            content = item.get("content") or item.get("snippet")
-            if not isinstance(url, str) or not isinstance(content, str) or not content.strip():
+            content = item.get("content")
+            if (
+                not isinstance(url, str) or url in seen_urls
+                or not isinstance(content, str) or not content.strip()
+            ):
                 continue
             detected = classify_research_source(url)
-            role = {"official": "official", "independent_review": "independent_review",
-                    "retailer": "price"}.get(detected, "unclassified")
-            source_map[url] = {"source_type": role, "source_id": f"SRC-{len(source_map)+1:04d}", "source_text": content[:3000]}
-            source_payload.append({
-                "source_id": source_map[url]["source_id"],
-                "source_url": url,
-                "source_role": role,
-                "page_text": content[:3000],
+            role = {
+                "official": "official",
+                "independent_review": "independent_review",
+                "retailer": "price",
+            }.get(detected, "unclassified")
+            if role == "unclassified":
+                continue
+            association = candidate_sources.get(url, {})
+            if association.get("source_role") and association["source_role"] != role:
+                continue
+            sources.append({
+                "source_id": f"SRC-{len(sources) + 1:04d}",
+                "url": url,
+                "source_type": role,
+                "content": content,
+                "candidate_key": association.get("candidate_key"),
+                "candidate_name": association.get("candidate_name"),
             })
-    if not source_payload:
+            seen_urls.add(url)
+
+    if not sources:
         raise MissionExecutionError(
-            "Laptop research has no extracted source pages. Search and extract official, "
-            "independent-review, and retailer price sources before synthesis."
+            "Laptop research has no successfully extracted source pages. Complete the "
+            "role-separated source search and extract one source per candidate and role."
         )
-    present_roles = {item["source_role"] for item in source_payload}
-    missing_roles = []
-    if "official" not in present_roles:
-        missing_roles.append("official manufacturer documentation")
-    if "independent_review" not in present_roles:
-        missing_roles.append("independent review coverage")
-    if "price" not in present_roles:
-        missing_roles.append("retailer price evidence")
-    if missing_roles:
+
+    records, diagnostics = extract_source_observations(
+        sources,
+        _ollama_json,
+        max_source_chars=6000,
+    )
+    if not records:
+        summary = "; ".join(
+            f"{reason} ({count})"
+            for reason, count in list(diagnostics["failure_reasons"].items())[:5]
+        )
         raise MissionExecutionError(
-            "Cannot produce a confident recommendation: saved research evidence is "
-            "missing " + " and ".join(missing_roles) + ". Gather qualifying sources "
-            "before retrying synthesis."
+            "No source-grounded laptop specifications or prices could be extracted. "
+            + (summary or "The pages contained no usable specifications.")
         )
-    extraction = _ollama_json([
-        {"role": "system", "content": (
-            "Extract factual laptop observations from supplied page text. Return JSON "
-            "with exactly one key: observations. Each observation has laptop_name, "
-            "model_number (exact SKU/part number when explicitly shown; otherwise omit), "
-            "field, value, source_url, source_date. Allowed fields: cpu, gpu, vram_gb, "
-            "ram_gb, storage, display, battery_wh, price_inr. source_date must be an "
-            "explicit date tied to the claim/page; never substitute today's date or "
-            "retrieval time. Use null when absent. Never infer missing values or invent "
-            "URLs/model numbers. Only extract facts directly present in source text."
-        )},
-        {"role": "user", "content": json.dumps({"sources": source_payload}, ensure_ascii=False)},
-    ])
-    try:
-        records = normalize_observations(extraction.get("observations"), source_map)
-    except (TypeError, ValueError) as exc:
-        raise MissionExecutionError(f"Structured laptop evidence failed validation: {exc}") from exc
-    return records, evaluate_laptop_quality_gate(records)
+
+    quality_gate = evaluate_laptop_quality_gate(records)
+    quality_gate["extraction_diagnostics"] = diagnostics
+    return records, quality_gate
 
 
 def _synthesize_from_context(
