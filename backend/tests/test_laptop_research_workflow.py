@@ -354,3 +354,24 @@ def test_verifier_requires_official_gpu_software_search_results():
         {"query": "CUDA"},
     )
     assert invalid["verdict"] == "uncertain"
+
+
+
+def test_laptop_discovery_query_preserves_budget_and_workload_constraints():
+    query = mission_executor._laptop_discovery_query(
+        "Research the best laptops under ₹1,00,000 in India for AI/ML, "
+        "programming, gaming and college use."
+    )
+    assert "₹100,000" in query
+    assert "India" in query
+    assert "AI ML" in query
+    assert "gaming" in query
+    assert "programming" in query
+    assert len(query) <= 400
+
+
+def test_laptop_discovery_query_understands_lakh_budgets():
+    query = mission_executor._laptop_discovery_query(
+        "Find gaming laptops under 1 lakh for machine learning."
+    )
+    assert "₹100,000" in query
