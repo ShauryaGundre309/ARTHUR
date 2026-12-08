@@ -80,7 +80,10 @@ def test_quality_gate_requires_three_complete_laptops_and_fresh_price():
 def test_quality_gate_rejects_old_price_and_missing_review():
     items = _observations(price_date="2026-11-01")
     items = [item for item in items if item["source_url"] != "https://www.notebookcheck.net/review"]
-    records = normalize_observations(items, _source_map())
+    records = normalize_observations(
+        items, _source_map(),
+        datetime(2026, 12, 8, tzinfo=timezone.utc) - __import__("datetime").timedelta(days=10),
+    )
     result = evaluate_laptop_quality_gate(
         records, now=datetime(2026, 12, 8, tzinfo=timezone.utc)
     )
