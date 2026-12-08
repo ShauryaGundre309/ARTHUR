@@ -1199,6 +1199,20 @@ def _extract_structured_laptop_evidence(
             "Laptop research has no extracted source pages. Search and extract official, "
             "independent-review, and retailer price sources before synthesis."
         )
+    present_roles = {item["source_role"] for item in source_payload}
+    missing_roles = []
+    if "official" not in present_roles:
+        missing_roles.append("official manufacturer documentation")
+    if "independent_review" not in present_roles:
+        missing_roles.append("independent review coverage")
+    if "price" not in present_roles:
+        missing_roles.append("retailer price evidence")
+    if missing_roles:
+        raise MissionExecutionError(
+            "Cannot produce a confident recommendation: saved research evidence is "
+            "missing " + " and ".join(missing_roles) + ". Gather qualifying sources "
+            "before retrying synthesis."
+        )
     extraction = _ollama_json([
         {"role": "system", "content": (
             "Extract factual laptop observations from supplied page text. Return JSON "
