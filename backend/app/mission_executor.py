@@ -536,6 +536,43 @@ def _normalize_explicit_research_requirements(
 
 
 
+
+def _laptop_discovery_query(goal: str) -> str:
+    """Preserve budget and workload constraints in the bounded first search."""
+    budget = None
+    match = re.search(
+        r"(?:under|below|within|less than|max(?:imum)?\\s+budget|budget(?:\\s+of|\\s+is)?)"
+        r"\\s*(?:₹|rs\\.?|inr)?\\s*([\\d,]+)",
+        goal,
+        re.IGNORECASE,
+    )
+    if match:
+        digits = re.sub(r"\\D", "", match.group(1))
+        if digits:
+            budget = f"under ₹{int(digits):,}"
+
+    lakh_match = re.search(
+        r"(?:under|below|within|less than)\\s*(?:₹|rs\\.?|inr)?\\s*([1-9])\\s*(?:lakh|lac|l)\\b",
+        goal,
+        re.IGNORECASE,
+    )
+    if budget is None and lakh_match:
+        budget = f"under ₹{int(lakh_match.group(1)) * 100000:,}"
+
+    terms = ["current laptop models India"]
+    if budget:
+        terms.append(budget)
+    if re.search(r"\\b(ai|artificial intelligence|machine learning|deep learning|llm)\\b", goal, re.I):
+        terms.append("AI ML development CUDA VRAM")
+    if re.search(r"\\b(gam(?:e|ing)|gaming)\\b", goal, re.I):
+        terms.append("gaming dedicated GPU")
+    if re.search(r"\\b(programming|coding|software development)\\b", goal, re.I):
+        terms.append("programming")
+    if re.search(r"\\b(college|student|university|battery|portable)\\b", goal, re.I):
+        terms.append("college battery life")
+    terms.append("current independent reviews and retailer prices")
+    return " ".join(terms)[:MAX_SEARCH_QUERY_LENGTH]
+
 def _build_laptop_research_workflow(goal: str) -> list[dict[str, Any]]:
     """Use a deterministic tool sequence for AI/ML laptop research missions."""
     shared = [
@@ -1969,10 +2006,7 @@ def _select_action(
         step_title = str(step.get("title", "")).casefold()
         if step_title == "discover three suitable laptop candidates":
             goal = str(mission.get("goal", "")).strip()
-            query = (
-                goal + " Find three distinct current laptop models available in India. "
-                "Return manufacturer and complete model names from the results."
-            )[:400]
+            query = _laptop_discovery_query(goal)
             return {"tool": "web_search", "arguments": {"query": query}}
         if step_title == "extract nine candidate-specific evidence pages":
             urls = _extract_laptop_urls_for_all_candidates(completed_context)
