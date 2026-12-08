@@ -114,3 +114,18 @@ def test_invalid_inputs_raise_clear_errors():
         score_research_benchmark_v2({}, [])
     with pytest.raises(ValueError, match="Observations"):
         score_research_benchmark_v2(BENCHMARK, {})
+
+
+def test_unknown_candidate_key_is_counted_as_unsupported_claim():
+    predictions = _perfect_predictions()
+    predictions[0]["candidate_key"] = "candidate-not-in-benchmark"
+    result = score_research_benchmark_v2(BENCHMARK, predictions)
+    assert result["unsupported_claim_count"] == 1
+
+
+def test_unregistered_source_url_is_not_attributed():
+    predictions = _perfect_predictions()
+    predictions[0]["source_url"] = "https://untrusted.example/specs"
+    result = score_research_benchmark_v2(BENCHMARK, predictions)
+    assert result["attribution_counts"]["wrong"] == 1
+    assert result["unsupported_claim_count"] == 1
