@@ -62,6 +62,7 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:latest")
 MAX_PLAN_STEPS = 10
 
 MAX_RESULT_CHARS = 12000
+MAX_LAPTOP_DISCOVERY_QUERY_LENGTH = 400
 
 MAX_EXPRESSION_CHARS = 200
 
@@ -571,7 +572,7 @@ def _laptop_discovery_query(goal: str) -> str:
     if re.search(r"\b(college|student|university|battery|portable)\b", goal, re.I):
         terms.append("college battery life")
     terms.append("current independent reviews and retailer prices")
-    return " ".join(terms)[:MAX_SEARCH_QUERY_LENGTH]
+    return " ".join(terms)[:MAX_LAPTOP_DISCOVERY_QUERY_LENGTH]
 
 def _build_laptop_research_workflow(goal: str) -> list[dict[str, Any]]:
     """Use a deterministic tool sequence for AI/ML laptop research missions."""
