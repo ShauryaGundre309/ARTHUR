@@ -93,6 +93,18 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
 
     if field in {"cpu", "gpu"}:
         candidate = _compact(str(value))
+        # Vendor/marketing prefixes vary between manufacturer and review pages;
+        # the chip/GPU model identifier is the stable part that must match.
+        model_patterns = (
+            r"i[3579]\\d{4,5}[a-z]{0,3}|"
+            r"ryzen[3579]\\d{4}[a-z]{0,3}|"
+            r"ultra[3579]\\d{3}[a-z]{0,2}|"
+            r"rtx\\d{4}(?:ti)?|gtx\\d{4}(?:ti)?|"
+            r"rx\\d{3,4}[a-z]{0,2}|arc[a-z]?\\d{3,4}[a-z]?"
+        )
+        identifiers = re.findall(model_patterns, candidate)
+        if identifiers:
+            return all(identifier in compact_text for identifier in identifiers)
         return bool(candidate and candidate in compact_text)
 
     if field == "storage":
