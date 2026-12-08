@@ -43,7 +43,7 @@ LAPTOP_BENCHMARK = (
         "laptop_name": "Dell G16 7630",
         "model_number": "G16 7630",
         "sources": {
-            "official": "https://www.dell.com/en-in/shop/gaming-and-games/g16-gaming-laptop/spd/g-series-16-7630-laptop",
+            "official": "https://www.dell.com/en-nz/shop/gaming-laptops-pcs-and-accessories/g16-gaming-laptop/spd/g-series-16-7630-laptop/gn763089xgy001omnz",
             "independent_review": "https://www.notebookcheck.net/Dell-G16-2024-laptop-review-An-affordable-Alienware-alternative-from-the-same-manufacturer.803280.0.html",
         },
         "expected": {
