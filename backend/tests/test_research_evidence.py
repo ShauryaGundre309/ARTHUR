@@ -151,3 +151,63 @@ def test_normalize_treats_malformed_optional_source_date_as_unknown():
     assert records[1]["source_date"] is None
     assert records[2]["source_date"] is None
     assert len(records) == len(items)
+
+
+
+def test_normalize_rejects_null_like_strings_as_values():
+    items = _observations()
+    items[0]["value"] = "null"
+    with pytest.raises(ValueError, match="null-like"):
+        normalize_observations(items, _source_map())
+
+
+def test_quality_gate_groups_source_specific_identifiers_by_trusted_candidate_key():
+    source_map = _source_map()
+    for metadata in source_map.values():
+        metadata["candidate_key"] = "Lenovo LOQ 15IRX9"
+        metadata["candidate_name"] = "Lenovo LOQ 15IRX9"
+    items = _observations()
+    items[0]["model_number"] = "83DV01BHIN"
+    items[1]["model_number"] = "83DV01BHIN"
+    items[2]["model_number"] = "83DV01BHIN"
+    items[3]["model_number"] = "LOQ-15IRX9-REVIEW"
+    items[4]["model_number"] = "LOQ-15IRX9-REVIEW"
+    items[5]["model_number"] = "LOQ-15IRX9-REVIEW"
+    items[6]["model_number"] = "LOQ-15IRX9-PRICE"
+    records = normalize_observations(
+        items,
+        source_map,
+        datetime(2026, 12, 8, tzinfo=timezone.utc),
+    )
+    result = evaluate_laptop_quality_gate(
+        records,
+        minimum_laptops=1,
+        now=datetime(2026, 12, 8, tzinfo=timezone.utc),
+    )
+    assert result["passed"] is True
+    assert result["laptops"][0]["candidate_key"] == "Lenovo LOQ 15IRX9"
+    assert result["laptops"][0]["configuration_match"] is True
+
+
+def test_quality_gate_does_not_treat_different_retail_prices_as_spec_conflicts():
+    items = _observations()
+    items.append({
+        "laptop_name": "Test Laptop",
+        "model_number": "ROG-ABC123",
+        "field": "price_inr",
+        "value": 104999,
+        "source_url": "https://www.amazon.in/listing",
+        "source_date": None,
+    })
+    records = normalize_observations(
+        items,
+        _source_map(),
+        datetime(2026, 12, 8, tzinfo=timezone.utc),
+    )
+    result = evaluate_laptop_quality_gate(
+        records,
+        minimum_laptops=1,
+        now=datetime(2026, 12, 8, tzinfo=timezone.utc),
+    )
+    assert "price_inr" not in result["laptops"][0]["conflicting_fields"]
+    assert result["laptops"][0]["price_range_inr"] == [99999.0, 104999.0]
