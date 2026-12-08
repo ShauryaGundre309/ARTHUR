@@ -6,6 +6,7 @@ configuration identity, conflicts, and freshness using ordinary Python.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -14,7 +15,50 @@ SPEC_FIELDS = {
 }
 ALLOWED_FIELDS = SPEC_FIELDS | {"price_inr"}
 SOURCE_ROLES = {"official", "independent_review", "price"}
-MAX_RECORDS = 30
+MAX_RECORDS = 100
+_NULL_VALUES = {"", "null", "none", "n/a", "na", "unknown", "not available",
+                "unavailable", "not specified", "not mentioned", "nil", "[]", "{}"}
+
+
+def _compact_identifier(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+
+
+def _source_identifier_present(identifier: str, source_text: str) -> bool:
+    key = _compact_identifier(identifier)
+    source = _compact_identifier(source_text)
+    if len(key) >= 4 and key in source:
+        return True
+    tokens = [token.casefold() for token in re.findall(r"[A-Za-z0-9]+", identifier)]
+    tokens = [token for token in tokens if len(token) >= 3]
+    source_tokens = {token.casefold() for token in re.findall(r"[A-Za-z0-9]+", source_text)}
+    return len(tokens) >= 2 and all(token in source_tokens for token in tokens)
+
+
+def _field_values_match(field: str, left: Any, right: Any) -> bool:
+    if field in {"vram_gb", "ram_gb", "battery_wh"}:
+        def number(value: Any) -> float | None:
+            if isinstance(value, bool) or value is None:
+                return None
+            if isinstance(value, (int, float)):
+                return float(value)
+            match = re.search(r"\d+(?:\.\d+)?", str(value).replace(",", ""))
+            return float(match.group()) if match else None
+        a, b = number(left), number(right)
+        return a is not None and b is not None and a == b
+    if field == "storage":
+        def storage_gb(value: Any) -> float | None:
+            match = re.search(r"(\d+(?:\.\d+)?)\s*(tb|gb)", str(value).casefold().replace(",", ""))
+            if not match:
+                return None
+            amount = float(match.group(1))
+            return amount * 1024 if match.group(2) == "tb" else amount
+        a, b = storage_gb(left), storage_gb(right)
+        return a is not None and b is not None and a == b
+    a, b = _compact_identifier(str(left)), _compact_identifier(str(right))
+    if not a or not b:
+        return False
+    return a == b or (min(len(a), len(b)) >= 5 and (a in b or b in a))
 
 
 def _valid_url(value: Any) -> bool:
@@ -57,8 +101,12 @@ def normalize_observations(
         laptop = item.get("laptop_name")
         if field not in ALLOWED_FIELDS:
             raise ValueError(f"Observation {index + 1} has an unsupported field.")
-        if not isinstance(value, (str, int, float)) or isinstance(value, bool):
-            raise ValueError(f"Observation {index + 1} has an invalid value.")
+        if (
+            not isinstance(value, (str, int, float))
+            or isinstance(value, bool)
+            or (isinstance(value, str) and value.strip().casefold() in _NULL_VALUES)
+        ):
+            raise ValueError(f"Observation {index + 1} has an invalid or null-like value.")
         if not isinstance(model, str) or not model.strip() or len(model) > 160:
             raise ValueError(f"Observation {index + 1} has no exact model number.")
         if not isinstance(laptop, str) or not laptop.strip() or len(laptop) > 200:
@@ -71,9 +119,7 @@ def normalize_observations(
             raise ValueError(
                 f"Observation {index + 1} has no trusted source text for SKU validation."
             )
-        normalized_model = " ".join(model.strip().casefold().split())
-        normalized_source_text = " ".join(source_text.casefold().split())
-        if normalized_model not in normalized_source_text:
+        if not _source_identifier_present(model.strip(), source_text):
             raise ValueError(
                 f"Observation {index + 1} model identifier is not explicitly present "
                 "in its cited source."
@@ -107,10 +153,15 @@ def normalize_observations(
                     parsed_date = parsed_date.replace(tzinfo=timezone.utc)
             except ValueError:
                 parsed_date = None
+        candidate_key = provenance.get("candidate_key")
         normalized.append({
             "record_id": f"OBS-{index + 1:04d}",
-            "laptop_name": laptop.strip(),
+            "laptop_name": str(provenance.get("candidate_name") or laptop).strip(),
             "model_number": model.strip().casefold(),
+            "candidate_key": (
+                candidate_key.strip() if isinstance(candidate_key, str) and candidate_key.strip()
+                else None
+            ),
             "field": field,
             "value": value,
             "source_url": url,
@@ -134,27 +185,26 @@ def evaluate_laptop_quality_gate(
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
     groups: dict[str, list[dict[str, Any]]] = {}
+    display_names: dict[str, str] = {}
     for item in observations:
         if not isinstance(item, dict):
             continue
         model = item.get("model_number")
-        if isinstance(model, str) and model.strip():
-            groups.setdefault(model.casefold(), []).append(item)
+        candidate_key = item.get("candidate_key")
+        if isinstance(candidate_key, str) and candidate_key.strip():
+            key = "candidate:" + _compact_identifier(candidate_key)
+            display_names.setdefault(key, candidate_key.strip())
+        elif isinstance(model, str) and model.strip():
+            key = "model:" + _compact_identifier(model)
+            display_names.setdefault(key, model.strip())
+        else:
+            continue
+        groups.setdefault(key, []).append(item)
 
     laptops = []
     blockers = []
-    for model, items in groups.items():
+    for group_key, items in groups.items():
         roles = {item.get("source_role") for item in items}
-        urls_by_role = {
-            role: {item.get("source_url") for item in items if item.get("source_role") == role}
-            for role in SOURCE_ROLES
-        }
-        official_models = {
-            item.get("model_number") for item in items if item.get("source_role") == "official"
-        }
-        review_models = {
-            item.get("model_number") for item in items if item.get("source_role") == "independent_review"
-        }
         official_fields = {
             item.get("field") for item in items
             if item.get("source_role") == "official" and item.get("field") in SPEC_FIELDS
@@ -163,27 +213,45 @@ def evaluate_laptop_quality_gate(
             item.get("field") for item in items
             if item.get("source_role") == "independent_review" and item.get("field") in SPEC_FIELDS
         }
-        matched_configuration_fields = sorted(official_fields & review_fields)
-        # Same identifier must be explicitly present in both source texts, and
-        # the sources must overlap on CPU, GPU, plus at least one other key spec.
-        # A model-family name alone is not enough to claim a matching config.
+
+        matched_configuration_fields = []
+        for field in sorted(official_fields & review_fields):
+            official_values = [
+                item.get("value") for item in items
+                if item.get("source_role") == "official" and item.get("field") == field
+            ]
+            review_values = [
+                item.get("value") for item in items
+                if item.get("source_role") == "independent_review" and item.get("field") == field
+            ]
+            if any(
+                _field_values_match(field, official_value, review_value)
+                for official_value in official_values
+                for review_value in review_values
+            ):
+                matched_configuration_fields.append(field)
+
+        # Source-specific model identifiers may differ between an exact SKU
+        # page and a family-level review. They are grouped only when a trusted
+        # search result associated both URLs with the same candidate_key.
         configuration_match = bool(
-            official_models
-            and review_models
-            and official_models == review_models
-            and {"cpu", "gpu"}.issubset(matched_configuration_fields)
+            {"cpu", "gpu"}.issubset(matched_configuration_fields)
             and len(matched_configuration_fields) >= 3
         )
+
         conflicts = []
-        for field in ALLOWED_FIELDS:
-            values = {
-                str(item.get("value")).strip().casefold()
-                for item in items if item.get("field") == field
-            }
-            if len(values) > 1:
+        for field in SPEC_FIELDS:
+            values = [
+                item.get("value") for item in items if item.get("field") == field
+            ]
+            if values and any(
+                not _field_values_match(field, values[0], value)
+                for value in values[1:]
+            ):
                 conflicts.append(field)
-        # Freshness uses when ARTHUR retrieved the price page, not an assumed
-        # publication date. source_date remains separately recorded when available.
+
+        # Different retailer prices are a normal market spread, not a
+        # hardware-configuration conflict. Freshness uses retrieval time.
         price_dates = []
         for item in items:
             if item.get("field") == "price_inr" and item.get("source_role") == "price":
@@ -200,24 +268,36 @@ def evaluate_laptop_quality_gate(
             timedelta(0) <= current - date <= timedelta(days=price_freshness_days)
             for date in price_dates
         )
+
         missing = []
         if "official" not in roles:
             missing.append("official manufacturer source")
         if "independent_review" not in roles:
             missing.append("independent review")
-        if "price" not in roles or not any(
-            item.get("field") == "price_inr" for item in items
-        ):
+        price_items = [
+            item for item in items
+            if item.get("source_role") == "price" and item.get("field") == "price_inr"
+        ]
+        if not price_items:
             missing.append("price evidence")
         if not recent_price:
-            missing.append(f"price dated within {price_freshness_days} days")
+            missing.append(f"price retrieved within {price_freshness_days} days")
         if not configuration_match:
-            missing.append("exact configuration match between official and review sources")
+            missing.append("matching CPU, GPU, and at least one additional configuration field across official and review sources")
         if conflicts:
-            missing.append("unresolved conflicts: " + ", ".join(sorted(conflicts)))
+            missing.append("unresolved specification conflicts: " + ", ".join(sorted(conflicts)))
+
+        laptop_name = next(
+            (item.get("laptop_name") for item in items if item.get("laptop_name")),
+            display_names[group_key],
+        )
         laptops.append({
-            "model_number": model,
-            "laptop_name": next((item.get("laptop_name") for item in items if item.get("laptop_name")), model),
+            "candidate_key": display_names[group_key],
+            "model_number": sorted({
+                str(item.get("model_number")) for item in items
+                if item.get("model_number")
+            }),
+            "laptop_name": laptop_name,
             "source_roles": sorted(role for role in roles if role in SOURCE_ROLES),
             "missing_requirements": missing,
             "conflicting_fields": sorted(conflicts),
@@ -225,9 +305,15 @@ def evaluate_laptop_quality_gate(
             "matched_configuration_fields": matched_configuration_fields,
             "eligible": not missing,
             "observation_ids": [item.get("record_id") for item in items],
+            "price_range_inr": (
+                [
+                    min(float(item["value"]) for item in price_items),
+                    max(float(item["value"]) for item in price_items),
+                ] if price_items else None
+            ),
         })
         if missing:
-            blockers.append(f"{model}: " + "; ".join(missing))
+            blockers.append(f"{display_names[group_key]}: " + "; ".join(missing))
 
     if len(laptops) < minimum_laptops:
         blockers.insert(
