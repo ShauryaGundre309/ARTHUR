@@ -267,3 +267,85 @@ def test_laptop_source_search_batch_argument_schema_is_exact():
             "laptop_source_search_batch",
             {"candidates": [], "brand": "asus"},
         )
+
+
+def test_web_extract_preserves_content_beyond_the_old_12000_character_cutoff(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    long_content = ("Introductory laptop overview. " * 520) + (
+        "Late-page specification: Battery Capacity 86Wh."
+    )
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeResponse({
+            "results": [{"url": "https://manufacturer.example/long-specs", "raw_content": long_content}],
+            "failed_results": [],
+        })
+
+    monkeypatch.setattr(tools.httpx, "post", fake_post)
+    result = tools.web_extract(["https://manufacturer.example/long-specs"])
+
+    assert len(calls) == 1
+    assert result["results"][0]["content"] == long_content
+    assert result["results"][0]["content_chars"] == len(long_content)
+    assert result["results"][0]["truncated"] is False
+    assert "Battery Capacity 86Wh" in result["results"][0]["content"]
+
+
+def test_web_extract_recovers_failed_page_using_exact_url_raw_search_content(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    target = "https://www.acer.com/laptops/nitro-v-16/specs"
+    recovered = ("Acer Nitro V 16 specifications. " * 160) + "Battery Energy 59Wh."
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        if url == tools.TAVILY_EXTRACT_URL:
+            return FakeResponse({
+                "results": [],
+                "failed_results": [{"url": target, "error": "provider failed", "error_code": "extract_failed"}],
+            })
+        return FakeResponse({
+            "results": [{"url": target, "raw_content": recovered}],
+            "failed_results": [],
+        })
+
+    monkeypatch.setattr(tools.httpx, "post", fake_post)
+    result = tools.web_extract([target])
+
+    assert len(calls) == 2
+    assert calls[1][0] == tools.TAVILY_URL
+    assert calls[1][1]["json"]["include_raw_content"] == "markdown"
+    assert result["failed_count"] == 0
+    assert result["results"][0]["retrieval_method"] == "search_raw_content_fallback"
+    assert result["results"][0]["fallback_status"] == "recovered"
+    assert "Battery Energy 59Wh" in result["results"][0]["content"]
+
+
+def test_web_extract_retries_short_page_and_keeps_longer_exact_url_result(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    target = "https://www.rtings.com/laptop/reviews/example"
+    short_content = "Short article heading. " * 40
+    recovered = short_content + ("Detailed tested configuration. " * 130)
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        if url == tools.TAVILY_EXTRACT_URL:
+            return FakeResponse({
+                "results": [{"url": target, "raw_content": short_content}],
+                "failed_results": [],
+            })
+        return FakeResponse({
+            "results": [{"url": target, "raw_content": recovered}],
+            "failed_results": [],
+        })
+
+    monkeypatch.setattr(tools.httpx, "post", fake_post)
+    result = tools.web_extract([target])
+
+    assert len(calls) == 2
+    assert result["results"][0]["content"] == recovered
+    assert result["results"][0]["retrieval_method"] == "search_raw_content_fallback"
+    assert result["results"][0]["fallback_attempted"] is True

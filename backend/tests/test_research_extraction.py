@@ -213,3 +213,43 @@ def test_extraction_rejects_generic_cpu_or_gpu_without_model_identifier():
     )
     assert records == []
     assert diagnostics["rejected_observation_count"] == 2
+
+
+def test_long_source_is_chunked_and_extracts_specs_from_a_late_page_segment():
+    source = _source("https://www.lenovo.com/specs")
+    early = "Lenovo LOQ 15IRX9 83DV01BHIN general product overview. "
+    filler = "Chassis dimensions, ports, keyboard, and software details. " * 110
+    late = "Late configuration section: Intel Core i7-13650HX processor."
+    source["content"] = early + filler + late
+    assert source["content"].index(late) > 1200
+
+    calls = []
+
+    def model_call(messages):
+        payload = json.loads(messages[1]["content"])
+        calls.append(payload)
+        if "Late configuration section" in payload["source_page_text"]:
+            return {
+                "model_identifier": "83DV01BHIN",
+                "specs": {"cpu": "Intel Core i7-13650HX"},
+            }
+        return {
+            "model_identifier": "83DV01BHIN",
+            "specs": {},
+        }
+
+    records, diagnostics = extract_source_observations(
+        [source],
+        model_call,
+        max_source_chars=1200,
+    )
+
+    assert len(calls) > 1
+    assert all(len(item["source_page_text"]) <= 1200 for item in calls)
+    assert diagnostics["sources_attempted"] == 1
+    assert diagnostics["chunks_attempted"] == len(calls)
+    assert diagnostics["sources_with_observations"] == 1
+    assert diagnostics["accepted_observation_count"] == 1
+    assert records[0]["field"] == "cpu"
+    assert records[0]["value"] == "Intel Core i7-13650HX"
+    assert diagnostics["source_diagnostics"][0]["content_chars"] == len(source["content"])

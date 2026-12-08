@@ -52,7 +52,8 @@ MAX_SEARCH_QUERY_LENGTH = 400
 MAX_SEARCH_RESULTS = 8
 MAX_RESULT_TEXT_LENGTH = 1800
 MAX_EXTRACT_URLS = 10
-MAX_EXTRACT_TEXT_LENGTH = 12000
+MAX_EXTRACT_TEXT_LENGTH = 60000
+MAX_EXTRACT_FALLBACK_CONTENT_LENGTH = 2500
 TAVILY_URL = "https://api.tavily.com/search"
 TAVILY_EXTRACT_URL = "https://api.tavily.com/extract"
 
@@ -258,8 +259,79 @@ def classify_research_source(url: str) -> str:
     return "unclassified"
 
 
+def _canonical_extraction_url(value: str) -> str | None:
+    """Normalize URL spelling for exact source matching without widening the host."""
+    try:
+        parsed = urlsplit(value)
+        scheme = parsed.scheme.casefold()
+        host = (parsed.hostname or "").casefold().rstrip(".")
+        port = parsed.port
+    except ValueError:
+        return None
+    if scheme not in {"http", "https"} or not host:
+        return None
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    default_port = 443 if scheme == "https" else 80
+    netloc = f"{host}:{port}" if port and port != default_port else host
+    path = parsed.path.rstrip("/") or "/"
+    return f"{scheme}://{netloc}{path}" + (f"?{parsed.query}" if parsed.query else "")
+
+
+def _tavily_raw_content_fallback(url: str, api_key: str) -> tuple[str | None, str | None]:
+    """Retry one weak page through Tavily Search's raw-content response.
+
+    A fallback is accepted only when Tavily returns the exact requested URL.
+    Search snippets or content from a different page are never substituted.
+    """
+    try:
+        response = httpx.post(
+            TAVILY_URL,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "query": f'"{url}"',
+                "search_depth": "advanced",
+                "max_results": 3,
+                "include_answer": False,
+                "include_raw_content": "markdown",
+                "include_images": False,
+            },
+            timeout=30.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("results", []), list):
+            return None, "unexpected_search_response"
+        target = _canonical_extraction_url(url)
+        for item in data.get("results", [])[:3]:
+            if not isinstance(item, dict):
+                continue
+            result_url = item.get("url")
+            if (
+                not isinstance(result_url, str)
+                or _canonical_extraction_url(result_url) != target
+            ):
+                continue
+            raw_content = item.get("raw_content")
+            if isinstance(raw_content, str) and raw_content.strip():
+                return raw_content, None
+            return None, "exact_url_had_no_raw_content"
+        return None, "exact_url_not_returned"
+    except httpx.TimeoutException:
+        return None, "search_fallback_timeout"
+    except httpx.HTTPStatusError as exc:
+        return None, f"search_fallback_http_{exc.response.status_code}"
+    except (httpx.HTTPError, ValueError):
+        return None, "search_fallback_network_or_json_error"
+    except Exception as exc:
+        return None, f"search_fallback_{type(exc).__name__}"
+
+
 def web_extract(urls: list[str]) -> dict[str, Any]:
-    """Extract readable page content from bounded public source URLs."""
+    """Extract bounded public pages, recovering failed or unusually short pages."""
     if not isinstance(urls, list) or not 1 <= len(urls) <= MAX_EXTRACT_URLS:
         raise ValueError(f"Provide between 1 and {MAX_EXTRACT_URLS} source URLs.")
 
@@ -267,7 +339,8 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
     for value in urls:
         if not isinstance(value, str) or len(value) > 2000:
             raise ValueError("Each source URL must be a valid HTTP(S) URL.")
-        parsed = urlsplit(value.strip())
+        candidate = value.strip()
+        parsed = urlsplit(candidate)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("Only public HTTP(S) source URLs can be extracted.")
         host = parsed.hostname.casefold()
@@ -282,7 +355,6 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
             or address.is_reserved or address.is_unspecified
         ):
             raise ValueError("Private or reserved network URLs cannot be extracted.")
-        candidate = value.strip()
         if candidate not in normalized:
             normalized.append(candidate)
 
@@ -332,54 +404,138 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
     if not isinstance(raw_results, list):
         raise RuntimeError("Tavily returned an unexpected extraction format.")
 
-    results = []
+    requested_by_key = {
+        _canonical_extraction_url(url): url for url in normalized
+    }
+    extracted_by_key: dict[str, dict[str, Any]] = {}
     for item in raw_results[:MAX_EXTRACT_URLS]:
         if not isinstance(item, dict):
             continue
-        url = item.get("url")
-        content = item.get("raw_content") or item.get("content")
-        if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        result_url = item.get("url")
+        if not isinstance(result_url, str):
             continue
+        key = _canonical_extraction_url(result_url)
+        # Never allow provider-returned, unrequested URLs to enter the evidence set.
+        if key not in requested_by_key:
+            continue
+        content = item.get("raw_content") or item.get("content")
         if not isinstance(content, str) or not content.strip():
             continue
-        results.append({
-            "url": url[:2000],
-            "source_type": classify_research_source(url),
-            "content": content[:MAX_EXTRACT_TEXT_LENGTH],
-            "truncated": len(content) > MAX_EXTRACT_TEXT_LENGTH,
-        })
+        trusted_url = requested_by_key[key]
+        extracted_by_key[key] = {
+            "url": trusted_url,
+            "content": content,
+            "retrieval_method": "extract",
+            "fallback_attempted": False,
+            "fallback_status": "not_needed",
+        }
 
+    failed_by_key: dict[str, dict[str, Any]] = {}
     raw_failed_results = data.get("failed_results", [])
-    failed_results = []
     if isinstance(raw_failed_results, list):
         for item in raw_failed_results[:MAX_EXTRACT_URLS]:
             if not isinstance(item, dict):
                 continue
-            failure = {}
             failed_url = item.get("url")
-            if isinstance(failed_url, str):
-                failure["url"] = failed_url[:2000]
-            for key in ("error", "error_code"):
-                value = item.get(key)
+            key = (
+                _canonical_extraction_url(failed_url)
+                if isinstance(failed_url, str) else None
+            )
+            if key not in requested_by_key:
+                continue
+            failure: dict[str, Any] = {"url": requested_by_key[key]}
+            for field in ("error", "error_code"):
+                value = item.get(field)
                 if isinstance(value, (str, int, float)):
-                    failure[key] = str(value)[:500]
-            failed_results.append(failure)
+                    failure[field] = str(value)[:500]
+            failed_by_key[key] = failure
 
-    failed_count = len(failed_results)
+    fallback_diagnostics = []
+    for key, requested_url in requested_by_key.items():
+        current = extracted_by_key.get(key)
+        current_content = current.get("content", "") if current else ""
+        should_fallback = (
+            current is None
+            or len(current_content) < MAX_EXTRACT_FALLBACK_CONTENT_LENGTH
+        )
+        if not should_fallback:
+            failed_by_key.pop(key, None)
+            continue
+
+        fallback_content, fallback_error = _tavily_raw_content_fallback(
+            requested_url, api_key
+        )
+        fallback_status = "recovered" if fallback_content else (
+            fallback_error or "no_fallback_content"
+        )
+        fallback_diagnostics.append({
+            "url": requested_url,
+            "status": fallback_status,
+            "initial_content_chars": len(current_content),
+            "fallback_content_chars": len(fallback_content or ""),
+        })
+
+        if fallback_content and len(fallback_content) > len(current_content):
+            extracted_by_key[key] = {
+                "url": requested_url,
+                "content": fallback_content,
+                "retrieval_method": "search_raw_content_fallback",
+                "fallback_attempted": True,
+                "fallback_status": "recovered",
+            }
+            failed_by_key.pop(key, None)
+        elif current is not None:
+            current["fallback_attempted"] = True
+            current["fallback_status"] = (
+                "no_better_content" if fallback_content else fallback_status
+            )
+            failed_by_key.pop(key, None)
+        else:
+            failure = failed_by_key.get(key, {"url": requested_url})
+            failure["fallback_status"] = fallback_status
+            if "error" not in failure:
+                failure["error"] = (
+                    "Tavily extraction returned no content and exact-URL raw-content "
+                    "fallback did not recover the page."
+                )
+            failed_by_key[key] = failure
+
+    results = []
+    for requested_url in normalized:
+        key = _canonical_extraction_url(requested_url)
+        item = extracted_by_key.get(key)
+        if not item:
+            continue
+        full_content = item["content"]
+        results.append({
+            "url": requested_url,
+            "source_type": classify_research_source(requested_url),
+            "content": full_content[:MAX_EXTRACT_TEXT_LENGTH],
+            "content_chars": len(full_content),
+            "truncated": len(full_content) > MAX_EXTRACT_TEXT_LENGTH,
+            "retrieval_method": item["retrieval_method"],
+            "fallback_attempted": item["fallback_attempted"],
+            "fallback_status": item["fallback_status"],
+        })
+
+    failed_results = [
+        failed_by_key[key] for key in requested_by_key if key in failed_by_key
+    ]
     return {
         "requested_count": len(normalized),
         "requested_urls": normalized,
         "extracted_count": len(results),
         "results": results,
-        "failed_count": failed_count,
+        "failed_count": len(failed_results),
         "failed_results": failed_results,
+        "fallback_diagnostics": fallback_diagnostics,
         "note": (
             "Extracted page text is source material, not proof that every claim is true. "
-            "Cross-check important specifications, prices, dates, and availability "
-            "against independent or official sources."
+            "The extractor retries failed or short pages using exact-URL raw search content; "
+            "it never substitutes another URL. Cross-check important specifications, "
+            "prices, dates, and availability against independent or official sources."
         ),
     }
-
 
 def laptop_source_search(model: str, brand: str) -> dict[str, Any]:
     """Search separately for official specs, independent reviews, and Indian prices."""

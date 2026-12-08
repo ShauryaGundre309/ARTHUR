@@ -22,7 +22,8 @@ NULL_STRINGS = {
     "not available", "unavailable", "not specified", "unspecified",
     "not mentioned", "not found", "cannot determine", "nil", "[]", "{}",
 }
-MAX_SOURCE_CHARS = 12000
+MAX_SOURCE_CHARS = 6500
+MAX_SOURCE_CHUNKS = 12
 
 
 def _compact(value: str) -> str:
@@ -85,6 +86,35 @@ def _display_value(value: Any) -> str | None:
     return None if _is_nullish(cleaned) else cleaned[:240]
 
 
+
+
+def _split_source_text(source_text: str, max_chars: int) -> list[str]:
+    """Split long pages into overlapping, paragraph-aware model input chunks."""
+    if max_chars <= 0:
+        raise ValueError("max_source_chars must be a positive integer.")
+    if len(source_text) <= max_chars:
+        return [source_text]
+
+    overlap = min(600, max(80, max_chars // 10))
+    chunks: list[str] = []
+    start = 0
+    while start < len(source_text) and len(chunks) < MAX_SOURCE_CHUNKS:
+        hard_end = min(start + max_chars, len(source_text))
+        end = hard_end
+        if hard_end < len(source_text):
+            boundary_floor = start + int(max_chars * 0.7)
+            newline = source_text.rfind("\\n", boundary_floor, hard_end)
+            space = source_text.rfind(" ", boundary_floor, hard_end)
+            boundary = max(newline, space)
+            if boundary > start:
+                end = boundary
+        if end <= start:
+            end = hard_end
+        chunks.append(source_text[start:end])
+        if end >= len(source_text):
+            break
+        start = max(start + 1, end - overlap)
+    return chunks
 
 def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
     """Require the candidate value to be visibly supported by this exact page."""
@@ -242,17 +272,24 @@ def extract_source_observations(
     *,
     max_source_chars: int = MAX_SOURCE_CHARS,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Extract one source per model call and validate every field independently.
+    """Extract every page in bounded overlapping chunks and validate provenance.
 
-    Expected source keys: url, source_type, source_id, content, candidate_key,
-    candidate_name. source_type/source_id/candidate metadata are trusted inputs.
+    A page is one trusted evidence source, but a long page may require multiple
+    model calls. Each extracted value must be visible in the specific chunk that
+    produced it. Model/SKU identity is validated against the complete page.
     """
+    if not isinstance(max_source_chars, int) or max_source_chars <= 0:
+        raise ValueError("max_source_chars must be a positive integer.")
+
     records: list[dict[str, Any]] = []
     failure_reasons: Counter[str] = Counter()
     raw_field_count = 0
     rejected_field_count = 0
-    attempted = 0
-    succeeded = 0
+    sources_attempted = 0
+    sources_with_observations = 0
+    chunks_attempted = 0
+    chunks_with_observations = 0
+    source_diagnostics: list[dict[str, Any]] = []
 
     for source in sources:
         if not isinstance(source, dict):
@@ -261,7 +298,7 @@ def extract_source_observations(
         url = source.get("url")
         content = source.get("content")
         role = source.get("source_type")
-        source_id = source.get("source_id") or f"SRC-{attempted + 1:04d}"
+        source_id = source.get("source_id") or f"SRC-{sources_attempted + 1:04d}"
         candidate_key = source.get("candidate_key")
         candidate_name = source.get("candidate_name")
         if not isinstance(url, str) or not isinstance(content, str) or not content.strip():
@@ -271,123 +308,189 @@ def extract_source_observations(
             failure_reasons["source domain did not have an approved evidence role"] += 1
             continue
 
-        attempted += 1
+        sources_attempted += 1
         price_only = role == "price"
         allowed_fields = ["price_inr"] if price_only else list(SPEC_FIELDS)
-        system_prompt = (
-            "You are a strict source-page fact extractor. You receive exactly ONE "
-            "source page. Do not use prior knowledge or other sources. Extract only "
-            "facts literally supported by this page. Return one JSON object with exactly "
-            "these keys: laptop_name, model_identifier, source_date, specs. "
-            "model_identifier must be an exact model/SKU/platform identifier printed "
-            "in this page; use JSON null when none is present. Never copy the target "
-            "candidate name into model_identifier unless that name itself appears in "
-            "the page. source_date must be YYYY-MM-DD only when the page explicitly "
-            "states a publication/updated date; otherwise JSON null. specs must be "
-            "an object with keys cpu, gpu, vram_gb, ram_gb, storage, display, "
-            "battery_wh, price_inr. Use JSON null for every absent field, never the "
-            "strings 'null', 'unknown', or 'N/A'. Numeric fields must be numbers, "
-            "not strings with units. For display, return an object with resolution "
-            "and refresh_rate_hz; if either component is absent, set that component "
-            "to null. Do not infer a refresh rate from a resolution or vice versa. "
-            "Do not invent, estimate, or fill gaps. The source role is "
-            + role + ". This extraction may use only these fields: "
-            + ", ".join(allowed_fields) + ". Set every other field to null."
-        )
-        user_payload = {
-            "source_id": str(source_id),
-            "source_url": url,
-            "source_role": role,
-            "target_candidate_name_for_disambiguation_only": (
-                candidate_name if isinstance(candidate_name, str) else None
-            ),
-            "source_page_text": content[:max_source_chars],
-        }
-        try:
-            extracted = model_call([
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
-            ])
-        except Exception as exc:
-            failure_reasons[f"model extraction failed: {type(exc).__name__}"] += 1
-            continue
-        if not isinstance(extracted, dict) or not isinstance(extracted.get("specs"), dict):
-            failure_reasons["model response omitted the specs object"] += 1
-            continue
-
-        source_identifier = extracted.get("model_identifier")
-        if not isinstance(source_identifier, str) or not source_identifier.strip():
-            source_identifier = None
-        source_identifier = source_identifier.strip() if source_identifier else None
-        if source_identifier and not _identifier_in_source(source_identifier, content):
-            failure_reasons["model identifier was not present in its individual source"] += 1
-            source_identifier = None
-        if not source_identifier and isinstance(candidate_name, str) and _identifier_in_source(candidate_name, content):
-            source_identifier = candidate_name.strip()
-        if not source_identifier:
-            failure_reasons["no source-grounded model identifier"] += 1
-            continue
-
-        laptop_name = (
+        chunks = _split_source_text(content, max_source_chars)
+        verified_candidate_name = (
             candidate_name.strip()
-            if isinstance(candidate_name, str) and candidate_name.strip()
+            if isinstance(candidate_name, str)
+            and candidate_name.strip()
             and _identifier_in_source(candidate_name, content)
-            else source_identifier
+            else None
         )
         source_map = {
             url: {
                 "source_type": role,
                 "source_id": str(source_id),
-                "source_text": content[:max_source_chars],
-                **({"candidate_key": candidate_key} if isinstance(candidate_key, str) and candidate_key.strip() else {}),
-                "candidate_name": laptop_name,
+                "source_text": content,
+                **(
+                    {"candidate_key": candidate_key}
+                    if isinstance(candidate_key, str) and candidate_key.strip()
+                    else {}
+                ),
+                **(
+                    {"candidate_name": verified_candidate_name}
+                    if verified_candidate_name else {}
+                ),
             }
         }
-        specs = extracted["specs"]
-        source_had_accepted_field = False
-        for field in allowed_fields:
-            value = specs.get(field)
-            if _is_nullish(value):
-                continue
-            raw_field_count += 1
-            normalized_value = _normalize_field_value(field, value)
-            if normalized_value is None:
-                rejected_field_count += 1
-                failure_reasons[f"{field} value was invalid or incomplete"] += 1
-                continue
-            if not _source_supports_value(field, normalized_value, content[:max_source_chars]):
-                rejected_field_count += 1
-                failure_reasons[f"{field} value was not explicitly supported by its cited source"] += 1
-                continue
-            observation = {
-                "laptop_name": laptop_name,
-                "model_number": source_identifier,
-                "field": field,
-                "value": normalized_value,
+
+        cached_source_identifier: str | None = None
+        source_accepted = 0
+        source_model_calls = 0
+        source_chunks_with_observations = 0
+        accepted_keys: set[tuple[str, str]] = set()
+
+        for chunk_index, chunk_text in enumerate(chunks, start=1):
+            chunks_attempted += 1
+            source_model_calls += 1
+            system_prompt = (
+                "You are a strict source-page fact extractor. You receive exactly ONE "
+                "bounded segment from ONE source page. Do not use prior knowledge or "
+                "other sources. Extract only facts literally supported by this segment. "
+                "Return one JSON object with exactly these keys: laptop_name, "
+                "model_identifier, source_date, specs. model_identifier must be an exact "
+                "model/SKU/platform identifier printed in this segment; use JSON null "
+                "when none is present. Never copy the target candidate name into "
+                "model_identifier unless that name itself appears in this segment. "
+                "source_date must be YYYY-MM-DD only when this segment explicitly states "
+                "a publication/updated date; otherwise JSON null. specs must be an object "
+                "with keys cpu, gpu, vram_gb, ram_gb, storage, display, battery_wh, "
+                "price_inr. Use JSON null for every absent field, never strings such as "
+                "'null', 'unknown', or 'N/A'. Numeric fields must be numbers, not strings "
+                "with units. For display, return an object with resolution and "
+                "refresh_rate_hz; if either component is absent, set that component to "
+                "null. Do not infer a refresh rate from a resolution or vice versa. "
+                "Do not invent, estimate, or fill gaps. The source role is "
+                + role + ". This extraction may use only these fields: "
+                + ", ".join(allowed_fields) + ". Set every other field to null."
+            )
+            user_payload = {
+                "source_id": str(source_id),
                 "source_url": url,
-                "source_date": extracted.get("source_date"),
+                "source_role": role,
+                "source_chunk_index": chunk_index,
+                "source_chunk_count": len(chunks),
+                "target_candidate_name_for_disambiguation_only": (
+                    verified_candidate_name
+                    or (candidate_name if isinstance(candidate_name, str) else None)
+                ),
+                "source_page_text": chunk_text,
             }
             try:
-                normalized = normalize_observations([observation], source_map)
-            except (TypeError, ValueError) as exc:
-                rejected_field_count += 1
-                failure_reasons[str(exc)] += 1
+                extracted = model_call([
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+                ])
+            except Exception as exc:
+                failure_reasons[f"model extraction failed: {type(exc).__name__}"] += 1
                 continue
-            records.extend(normalized)
-            source_had_accepted_field = True
-        if source_had_accepted_field:
-            succeeded += 1
+            if not isinstance(extracted, dict) or not isinstance(extracted.get("specs"), dict):
+                failure_reasons["model response omitted the specs object"] += 1
+                continue
+
+            source_identifier = extracted.get("model_identifier")
+            if not isinstance(source_identifier, str) or not source_identifier.strip():
+                source_identifier = None
+            source_identifier = source_identifier.strip() if source_identifier else None
+            if source_identifier and not _identifier_in_source(source_identifier, chunk_text):
+                failure_reasons["model identifier was not present in its extraction chunk"] += 1
+                source_identifier = None
+            if source_identifier:
+                cached_source_identifier = source_identifier
+            elif verified_candidate_name:
+                source_identifier = verified_candidate_name
+            elif cached_source_identifier:
+                source_identifier = cached_source_identifier
+
+            if not source_identifier or not _identifier_in_source(source_identifier, content):
+                failure_reasons["no source-grounded model identifier"] += 1
+                continue
+
+            laptop_name = verified_candidate_name or source_identifier
+            if not source_map[url].get("candidate_name"):
+                source_map[url]["candidate_name"] = laptop_name
+
+            specs = extracted["specs"]
+            chunk_accepted = 0
+            for field in allowed_fields:
+                value = specs.get(field)
+                if _is_nullish(value):
+                    continue
+                raw_field_count += 1
+                normalized_value = _normalize_field_value(field, value)
+                if normalized_value is None:
+                    rejected_field_count += 1
+                    failure_reasons[f"{field} value was invalid or incomplete"] += 1
+                    continue
+                if not _source_supports_value(field, normalized_value, chunk_text):
+                    rejected_field_count += 1
+                    failure_reasons[
+                        f"{field} value was not explicitly supported by its extraction chunk"
+                    ] += 1
+                    continue
+
+                dedupe_key = (
+                    field,
+                    json.dumps(normalized_value, sort_keys=True, ensure_ascii=False, default=str),
+                )
+                if dedupe_key in accepted_keys:
+                    continue
+
+                observation = {
+                    "laptop_name": laptop_name,
+                    "model_number": source_identifier,
+                    "field": field,
+                    "value": normalized_value,
+                    "source_url": url,
+                    "source_date": extracted.get("source_date"),
+                }
+                try:
+                    normalized = normalize_observations([observation], source_map)
+                except (TypeError, ValueError) as exc:
+                    rejected_field_count += 1
+                    failure_reasons[str(exc)] += 1
+                    continue
+                records.extend(normalized)
+                accepted_keys.add(dedupe_key)
+                source_accepted += 1
+                chunk_accepted += 1
+
+            if chunk_accepted:
+                chunks_with_observations += 1
+                source_chunks_with_observations += 1
+
+        if source_accepted:
+            sources_with_observations += 1
         else:
             failure_reasons["source yielded no valid supported specifications"] += 1
+
+        source_diagnostics.append({
+            "source_id": str(source_id),
+            "url": url,
+            "candidate_key": candidate_key,
+            "content_chars": len(content),
+            "chunk_count": len(chunks),
+            "model_calls": source_model_calls,
+            "chunks_with_observations": source_chunks_with_observations,
+            "accepted_observations": source_accepted,
+            "status": "extracted" if source_accepted else "no_valid_observations",
+        })
 
     for index, record in enumerate(records, start=1):
         record["record_id"] = f"OBS-{index:04d}"
 
     return records, {
-        "sources_attempted": attempted,
-        "sources_with_observations": succeeded,
+        "sources_attempted": sources_attempted,
+        "sources_with_observations": sources_with_observations,
+        "chunks_attempted": chunks_attempted,
+        "chunks_with_observations": chunks_with_observations,
+        "model_calls": chunks_attempted,
         "raw_observation_count": raw_field_count,
         "accepted_observation_count": len(records),
         "rejected_observation_count": rejected_field_count,
+        "source_diagnostics": source_diagnostics,
         "failure_reasons": dict(failure_reasons),
     }
+

@@ -56,6 +56,9 @@ def run_benchmark() -> dict:
                 "status": "extracted",
                 "content_chars": len(content) if isinstance(content, str) else 0,
                 "truncated": bool(extracted.get("truncated", False)),
+                "retrieval_method": extracted.get("retrieval_method", "extract"),
+                "fallback_attempted": bool(extracted.get("fallback_attempted", False)),
+                "fallback_status": extracted.get("fallback_status", "not_needed"),
             })
         elif isinstance(failure, dict):
             retrieval_diagnostics.append({
@@ -116,7 +119,7 @@ def run_benchmark() -> dict:
     observations, diagnostics = extract_source_observations(
         sources,
         _ollama_json,
-        max_source_chars=12000,
+        max_source_chars=6500,
     )
     scored = score_laptop_benchmark(observations)
     return {

@@ -7,8 +7,10 @@ python run_research_benchmark.py
 ```
 
 The benchmark uses Tavily to retrieve six fixed reference pages and local Ollama
-to extract from **one source page per model call**. It does not call the OpenAI
-cloud provider. The same extraction and deterministic source-grounding code is
+to extract evidence. It does not call the OpenAI cloud provider. Tavily results
+retain up to 60,000 characters per page; failed or unusually short pages are
+retried through Tavily Search raw-content mode, and the fallback is accepted only
+when it returns the exact requested URL. The same extraction and deterministic source-grounding code is
 used by AI/ML laptop research missions.
 
 ## Reference systems
@@ -25,8 +27,13 @@ role-separated search tool.
 
 ## Extraction rules
 
-- A source is processed independently so a long first page cannot consume the
-  model context and crowd out other laptops.
+- Every source page is processed independently. Long pages are split into
+  overlapping, paragraph-aware chunks (6,500 characters by default), so late-page
+  specifications are not discarded just because they occur after the first 12,000
+  characters.
+- The LLM sees one chunk at a time. Each proposed value must be supported by the
+  exact chunk that produced it, while the model identifier is validated against
+  the complete page. Duplicate observations from overlapping chunks are removed.
 - Official specifications and independent reviews may establish hardware
   fields. Retailer pages may establish price only.
 - CPU/GPU identifiers and each claimed value must be present in the same
@@ -48,6 +55,10 @@ For each of eight fields per laptop, the report marks a result as:
 - `unknown`: a known reference field was not extracted completely.
 - `not_applicable`: the field is intentionally not scored (price in this
   static benchmark).
+
+The report also records retrieval method, fallback attempts, original page length,
+chunk count, and per-source extraction diagnostics. These diagnostics distinguish
+provider retrieval failures from model extraction failures.
 
 The report gives:
 - **accuracy** = correct / (correct + wrong), excluding unknowns;
