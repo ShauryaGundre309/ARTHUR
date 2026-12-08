@@ -1200,7 +1200,7 @@ def _extract_structured_laptop_evidence(
             detected = classify_research_source(url)
             role = {"official": "official", "independent_review": "independent_review",
                     "retailer": "price"}.get(detected, "unclassified")
-            source_map[url] = {"source_type": role, "source_id": f"SRC-{len(source_map)+1:04d}"}
+            source_map[url] = {"source_type": role, "source_id": f"SRC-{len(source_map)+1:04d}", "source_text": content[:3000]}
             source_payload.append({
                 "source_id": source_map[url]["source_id"],
                 "source_url": url,
