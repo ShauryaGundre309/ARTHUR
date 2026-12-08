@@ -225,7 +225,7 @@ def test_quality_gate_normalizes_display_aliases_and_vendor_prefixes():
         metadata["source_text"] += (
             " Acer Nitro V16 ANV16-41 Ryzen 7 8845HS AMD Ryzen 7 8845HS "
             "NVIDIA GeForce RTX 4060 Graphics Memory 8GB "
-            "Display WUXGA 165Hz"
+            "Display WUXGA 165Hz ANV16-41-PRICE"
         )
     items = [
         {
