@@ -540,24 +540,24 @@ def _normalize_explicit_research_requirements(
 def _laptop_discovery_query(goal: str) -> str:
     """Preserve budget and workload constraints in the bounded first search."""
     budget = None
-    match = re.search(
-        r"(?:under|below|within|less than|max(?:imum)?\s+budget|budget(?:\s+of|\s+is)?)"
-        r"\s*(?:₹|rs\.?|inr)?\s*([\d,]+)",
-        goal,
-        re.IGNORECASE,
-    )
-    if match:
-        digits = re.sub(r"\D", "", match.group(1))
-        if digits:
-            budget = f"under ₹{int(digits):,}"
-
     lakh_match = re.search(
         r"(?:under|below|within|less than)\s*(?:₹|rs\.?|inr)?\s*([1-9])\s*(?:lakh|lac|l)\b",
         goal,
         re.IGNORECASE,
     )
-    if budget is None and lakh_match:
+    if lakh_match:
         budget = f"under ₹{int(lakh_match.group(1)) * 100000:,}"
+    else:
+        match = re.search(
+            r"(?:under|below|within|less than|max(?:imum)?\s+budget|budget(?:\s+of|\s+is)?)"
+            r"\s*(?:₹|rs\.?|inr)?\s*([\d,]+)",
+            goal,
+            re.IGNORECASE,
+        )
+        if match:
+            digits = re.sub(r"\D", "", match.group(1))
+            if digits:
+                budget = f"under ₹{int(digits):,}"
 
     terms = ["current laptop models India"]
     if budget:
