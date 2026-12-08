@@ -159,3 +159,40 @@ def test_extraction_requires_resolution_and_refresh_rate_together():
     )
     assert records == []
     assert diagnostics["accepted_observation_count"] == 0
+
+
+
+def test_extraction_matches_cpu_gpu_ids_across_vendor_prefixes():
+    source = _source("https://www.lenovo.com/specs")
+    source["content"] = (
+        "Lenovo LOQ 15IRX9 83DV01BHIN Ryzen 7 8845HS RTX 4060 laptop GPU"
+    )
+    records, diagnostics = extract_source_observations(
+        [source],
+        lambda _messages: {
+            "model_identifier": "83DV01BHIN",
+            "specs": {
+                "cpu": "AMD Ryzen 7 8845HS",
+                "gpu": "NVIDIA GeForce RTX 4060",
+            },
+        },
+    )
+    assert {item["field"] for item in records} == {"cpu", "gpu"}
+    assert diagnostics["accepted_observation_count"] == 2
+
+
+def test_extraction_accepts_inr_currency_code_after_price():
+    source = _source("https://www.amazon.in/product", role="price")
+    source["content"] = (
+        "Lenovo LOQ 15IRX9 83DV01BHIN currently listed at 109990 INR."
+    )
+    records, diagnostics = extract_source_observations(
+        [source],
+        lambda _messages: {
+            "model_identifier": "83DV01BHIN",
+            "specs": {"price_inr": 109990},
+        },
+    )
+    assert len(records) == 1
+    assert records[0]["value"] == 109990
+    assert diagnostics["rejected_observation_count"] == 0
