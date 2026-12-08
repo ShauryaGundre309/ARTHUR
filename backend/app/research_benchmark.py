@@ -118,7 +118,7 @@ def score_laptop_benchmark(predicted_observations: list[dict[str, Any]]) -> dict
     """Score extraction as correct/wrong/unknown with explicit coverage and accuracy."""
     if not isinstance(predicted_observations, list):
         raise ValueError("Predicted benchmark observations must be a list.")
-    counts = {"correct": 0, "wrong": 0, "unknown": 0}
+    counts = {"correct": 0, "wrong": 0, "unknown": 0, "not_applicable": 0}
     laptop_results = []
     for laptop in LAPTOP_BENCHMARK:
         model = _normalized_text(laptop["model_number"])
@@ -139,7 +139,8 @@ def score_laptop_benchmark(predicted_observations: list[dict[str, Any]]) -> dict
                 if item.get("field") == field and item.get("value") is not None
             ]
             if expected is None:
-                status = "wrong" if values else "correct"
+                # Deliberately unscored fields must never inflate accuracy.
+                status = "wrong" if values else "not_applicable"
                 predicted = values
             elif not values:
                 status = "unknown"
@@ -169,13 +170,16 @@ def score_laptop_benchmark(predicted_observations: list[dict[str, Any]]) -> dict
             "fields": field_results,
         })
     total = sum(counts.values())
+    scored_total = counts["correct"] + counts["wrong"] + counts["unknown"]
     known = counts["correct"] + counts["wrong"]
     return {
         "laptop_count": len(LAPTOP_BENCHMARK),
         "field_count": total,
+        "scored_field_count": scored_total,
+        "not_applicable_field_count": counts["not_applicable"],
         "counts": counts,
         "accuracy": counts["correct"] / known if known else None,
-        "coverage": known / total if total else 0.0,
-        "unknown_rate": counts["unknown"] / total if total else 0.0,
+        "coverage": known / scored_total if scored_total else 0.0,
+        "unknown_rate": counts["unknown"] / scored_total if scored_total else 0.0,
         "laptops": laptop_results,
     }
