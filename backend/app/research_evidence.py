@@ -114,14 +114,14 @@ def _looks_like_exact_sku_identifier(value: Any) -> bool:
     if not isinstance(value, str):
         return False
     candidate = value.strip()
-    if not candidate or re.search(r"\\s", candidate):
+    if not candidate or re.search(r"\s", candidate):
         return False
     if not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", candidate):
         return False
     compact = _compact_identifier(candidate)
     if not 8 <= len(compact) <= 24:
         return False
-    if not re.search(r"[A-Za-z]", compact) or not re.search(r"\\d", compact):
+    if not re.search(r"[A-Za-z]", compact) or not re.search(r"\d", compact):
         return False
     if re.match(r"^(?:i[3579]|ryzen|ultra|rtx|gtx|rx|arc)", compact):
         return False
@@ -395,8 +395,11 @@ def evaluate_laptop_quality_gate(
         # hardware-configuration conflict. Freshness uses retrieval time.
         price_dates = []
         for item in items:
-            if item.get("configuration_scope") == "exact"
-            and item.get("field") == "price_inr" and item.get("source_role") == "price":
+            if (
+                item.get("configuration_scope") == "exact"
+                and item.get("field") == "price_inr"
+                and item.get("source_role") == "price"
+            ):
                 raw_date = item.get("retrieved_at")
                 if raw_date:
                     try:
