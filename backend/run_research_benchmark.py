@@ -85,11 +85,14 @@ def run_benchmark() -> dict:
 
     accepted = []
     rejected_count = 0
+    rejection_reasons: dict[str, int] = {}
     for item in raw:
         try:
             accepted.extend(normalize_observations([item], source_map))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
             rejected_count += 1
+            reason = str(exc)
+            rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
     for index, item in enumerate(accepted, start=1):
         item["record_id"] = f"BENCH-OBS-{index:04d}"
 
@@ -101,7 +104,10 @@ def run_benchmark() -> dict:
         "sources_requested": len(requested_urls),
         "sources_extracted": len(source_payload),
         "failed_source_count": sum(value for value in failures if isinstance(value, int)),
+        "raw_observation_count": len(raw),
+        "accepted_observation_count": len(accepted),
         "rejected_observations": rejected_count,
+        "rejection_reasons": rejection_reasons,
         "score": score,
         "observations": accepted,
         "limitations": [
