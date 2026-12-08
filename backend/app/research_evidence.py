@@ -152,7 +152,25 @@ def evaluate_laptop_quality_gate(
         review_models = {
             item.get("model_number") for item in items if item.get("source_role") == "independent_review"
         }
-        configuration_match = bool(official_models and review_models and official_models == review_models)
+        official_fields = {
+            item.get("field") for item in items
+            if item.get("source_role") == "official" and item.get("field") in SPEC_FIELDS
+        }
+        review_fields = {
+            item.get("field") for item in items
+            if item.get("source_role") == "independent_review" and item.get("field") in SPEC_FIELDS
+        }
+        matched_configuration_fields = sorted(official_fields & review_fields)
+        # Same identifier must be explicitly present in both source texts, and
+        # the sources must overlap on CPU, GPU, plus at least one other key spec.
+        # A model-family name alone is not enough to claim a matching config.
+        configuration_match = bool(
+            official_models
+            and review_models
+            and official_models == review_models
+            and {"cpu", "gpu"}.issubset(matched_configuration_fields)
+            and len(matched_configuration_fields) >= 3
+        )
         conflicts = []
         for field in ALLOWED_FIELDS:
             values = {
@@ -201,6 +219,7 @@ def evaluate_laptop_quality_gate(
             "missing_requirements": missing,
             "conflicting_fields": sorted(conflicts),
             "configuration_match": configuration_match,
+            "matched_configuration_fields": matched_configuration_fields,
             "eligible": not missing,
             "observation_ids": [item.get("record_id") for item in items],
         })
