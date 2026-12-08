@@ -541,18 +541,18 @@ def _laptop_discovery_query(goal: str) -> str:
     """Preserve budget and workload constraints in the bounded first search."""
     budget = None
     match = re.search(
-        r"(?:under|below|within|less than|max(?:imum)?\\s+budget|budget(?:\\s+of|\\s+is)?)"
-        r"\\s*(?:₹|rs\\.?|inr)?\\s*([\\d,]+)",
+        r"(?:under|below|within|less than|max(?:imum)?\s+budget|budget(?:\s+of|\s+is)?)"
+        r"\s*(?:₹|rs\.?|inr)?\s*([\d,]+)",
         goal,
         re.IGNORECASE,
     )
     if match:
-        digits = re.sub(r"\\D", "", match.group(1))
+        digits = re.sub(r"\D", "", match.group(1))
         if digits:
             budget = f"under ₹{int(digits):,}"
 
     lakh_match = re.search(
-        r"(?:under|below|within|less than)\\s*(?:₹|rs\\.?|inr)?\\s*([1-9])\\s*(?:lakh|lac|l)\\b",
+        r"(?:under|below|within|less than)\s*(?:₹|rs\.?|inr)?\s*([1-9])\s*(?:lakh|lac|l)\b",
         goal,
         re.IGNORECASE,
     )
@@ -562,13 +562,13 @@ def _laptop_discovery_query(goal: str) -> str:
     terms = ["current laptop models India"]
     if budget:
         terms.append(budget)
-    if re.search(r"\\b(ai|artificial intelligence|machine learning|deep learning|llm)\\b", goal, re.I):
+    if re.search(r"\b(ai|artificial intelligence|machine learning|deep learning|llm)\b", goal, re.I):
         terms.append("AI ML development CUDA VRAM")
-    if re.search(r"\\b(gam(?:e|ing)|gaming)\\b", goal, re.I):
+    if re.search(r"\b(gam(?:e|ing)|gaming)\b", goal, re.I):
         terms.append("gaming dedicated GPU")
-    if re.search(r"\\b(programming|coding|software development)\\b", goal, re.I):
+    if re.search(r"\b(programming|coding|software development)\b", goal, re.I):
         terms.append("programming")
-    if re.search(r"\\b(college|student|university|battery|portable)\\b", goal, re.I):
+    if re.search(r"\b(college|student|university|battery|portable)\b", goal, re.I):
         terms.append("college battery life")
     terms.append("current independent reviews and retailer prices")
     return " ".join(terms)[:MAX_SEARCH_QUERY_LENGTH]
