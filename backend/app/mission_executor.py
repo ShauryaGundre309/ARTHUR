@@ -1242,7 +1242,7 @@ def _is_synthesis_step(
     text = f"{step.get('title', '')} {step.get('description', '')}".casefold()
     return bool(re.search(
         r"\b(recommend(?:ation)?|synthesi[sz]e|synthesis|summari[sz]e|summary|"
-        r"final answer|final report|conclusion|conclude|write the report)\b",
+        r"final answer|final report|conclusion|conclude|write the report|compare|comparison|evaluate|evaluation)\b",
         text,
     ))
 
