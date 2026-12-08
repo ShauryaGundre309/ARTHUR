@@ -25,9 +25,10 @@ def test_private_api_rejects_missing_and_invalid_keys(monkeypatch):
 def test_private_api_accepts_correct_key(monkeypatch):
     key = "b" * 48
     monkeypatch.setenv("ARTHUR_API_KEY", key)
-    client = TestClient(main.app)
-
-    response = client.get("/approvals", headers={"X-API-Key": key})
+    # Entering TestClient as a context manager runs the app lifespan, which
+    # initializes the SQLite tables exactly as production startup does.
+    with TestClient(main.app) as client:
+        response = client.get("/approvals", headers={"X-API-Key": key})
     assert response.status_code == 200
 
 
