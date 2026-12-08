@@ -27,6 +27,29 @@ The frozen fixture is
 Prices are excluded from frozen ground truth. Live price freshness belongs in a
 separate time-sensitive retrieval test.
 
+## Exact-SKU isolation in the live laptop pipeline
+
+The laptop evidence pipeline now assigns every extracted page one of three scopes:
+
+- **exact:** the page contains the canonical SKU identifier extracted from an
+  official manufacturer page for that candidate;
+- **family:** the page has usable candidate-family context but does not contain
+  that canonical SKU;
+- **unverified:** no unique SKU could be established from official evidence, or
+  the official page yielded conflicting SKU identifiers.
+
+Only exact-scope official, independent-review, and retailer observations can
+satisfy the laptop quality gate. Family-level observations are retained and
+passed to synthesis as context, but the synthesis instructions prohibit using
+them to establish exact-SKU specifications or prices. If an official page does
+not yield a concrete SKU identifier, the pipeline fails closed rather than
+assuming that a family name is an exact configuration.
+
+The SKU heuristic intentionally rejects whitespace-separated family names and
+common CPU/GPU model identifiers. This is a conservative first implementation;
+additional manufacturer-specific part-number formats should be added only with
+tests and verified examples.
+
 ## Scoring
 
 Run the scorer with the frozen benchmark object and a list of observations.
