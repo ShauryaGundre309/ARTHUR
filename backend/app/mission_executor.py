@@ -1349,24 +1349,39 @@ def _candidate_appears_in_search_evidence(
     brand: str,
     completed_context: list[dict[str, Any]],
 ) -> bool:
-    """Require every batch candidate to be named in an earlier web-search result."""
-    snippets = []
+    """Require model and manufacturer to co-occur in one real search result."""
+    compact_model = re.sub(r"[^a-z0-9]+", "", model.casefold())
+    brand_token = brand.strip().casefold()
+    if not compact_model or not brand_token:
+        return False
+
     for step in completed_context:
         tool, result = _saved_step_tool_result(step)
         if tool != "web_search" or not isinstance(result, dict):
             continue
         for item in result.get("results", []):
-            if isinstance(item, dict):
-                snippets.extend(str(item.get(key, "")) for key in ("title", "snippet", "url"))
-    corpus = " ".join(snippets)
-    compact_model = re.sub(r"[^a-z0-9]+", "", model.casefold())
-    compact_corpus = re.sub(r"[^a-z0-9]+", "", corpus.casefold())
-    brand_present = bool(
-        re.search(r"\b" + re.escape(brand) + r"\b", corpus, re.IGNORECASE)
-        or re.search(r"\b" + re.escape(brand) + r"\.com\b", corpus, re.IGNORECASE)
-        or re.search(r"\b" + re.escape(brand) + r"\b", model, re.IGNORECASE)
-    )
-    return bool(compact_model and compact_model in compact_corpus and brand_present)
+            if not isinstance(item, dict):
+                continue
+            evidence = " ".join(
+                str(item.get(key, "")) for key in ("title", "snippet", "url")
+            )
+            compact_evidence = re.sub(r"[^a-z0-9]+", "", evidence.casefold())
+            brand_present = bool(
+                re.search(r"\\b" + re.escape(brand_token) + r"\\b", evidence, re.IGNORECASE)
+                or re.search(
+                    r"\\b" + re.escape(brand_token) + r"\\.com\\b",
+                    evidence,
+                    re.IGNORECASE,
+                )
+                or re.search(
+                    r"\\b" + re.escape(brand_token) + r"\\b",
+                    model,
+                    re.IGNORECASE,
+                )
+            )
+            if compact_model in compact_evidence and brand_present:
+                return True
+    return False
 
 
 def _extract_laptop_urls_for_all_candidates(
