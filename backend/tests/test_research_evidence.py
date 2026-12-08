@@ -96,7 +96,7 @@ def test_quality_gate_rejects_old_price_and_missing_review():
     )
     assert result["passed"] is False
     assert any("independent review" in " ".join(x["missing_requirements"]) for x in result["laptops"])
-    assert any("price dated within 7 days" in " ".join(x["missing_requirements"]) for x in result["laptops"])
+    assert any("price retrieved within 7 days" in " ".join(x["missing_requirements"]) for x in result["laptops"])
 
 
 def test_quality_gate_requires_three_overlapping_configuration_fields():
@@ -166,6 +166,9 @@ def test_quality_gate_groups_source_specific_identifiers_by_trusted_candidate_ke
     for metadata in source_map.values():
         metadata["candidate_key"] = "Lenovo LOQ 15IRX9"
         metadata["candidate_name"] = "Lenovo LOQ 15IRX9"
+        metadata["source_text"] += (
+            " 83DV01BHIN LOQ-15IRX9-REVIEW LOQ-15IRX9-PRICE"
+        )
     items = _observations()
     items[0]["model_number"] = "83DV01BHIN"
     items[1]["model_number"] = "83DV01BHIN"
