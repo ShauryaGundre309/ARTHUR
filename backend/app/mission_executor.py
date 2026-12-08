@@ -1631,17 +1631,70 @@ def _synthesize_from_context(
                 + " ".join(quality_gate["blockers"][:12])
             )
         supporting_sources = quality_gate.get("supporting_sources", [])
+        if not supporting_sources:
+            raise MissionExecutionError(
+                "No official GPU software-compatibility pages were successfully extracted. "
+                "ARTHUR will not make CUDA, ROCm, or framework-compatibility claims without them."
+            )
+
+        source_inventory: dict[str, dict[str, str]] = {}
+        compact_records = []
+        for item in structured_records:
+            source_id = str(item.get("source_id") or item.get("source_url") or "")
+            source_inventory[source_id] = {
+                "source_id": source_id,
+                "url": item.get("source_url"),
+                "role": item.get("source_role"),
+            }
+            compact_records.append({
+                "record_id": item.get("record_id"),
+                "candidate_key": item.get("candidate_key"),
+                "model_number": item.get("model_number"),
+                "field": item.get("field"),
+                "value": item.get("value"),
+                "source_id": source_id,
+                "source_role": item.get("source_role"),
+            })
+        compact_gate = {
+            "passed": quality_gate.get("passed"),
+            "laptop_count": quality_gate.get("laptop_count"),
+            "eligible_laptop_count": quality_gate.get("eligible_laptop_count"),
+            "laptops": [
+                {
+                    "candidate_key": item.get("candidate_key"),
+                    "laptop_name": item.get("laptop_name"),
+                    "model_number": item.get("model_number"),
+                    "source_roles": item.get("source_roles"),
+                    "matched_configuration_fields": item.get("matched_configuration_fields"),
+                    "conflicting_fields": item.get("conflicting_fields"),
+                    "price_range_inr": item.get("price_range_inr"),
+                    "missing_requirements": item.get("missing_requirements"),
+                }
+                for item in quality_gate.get("laptops", [])
+            ],
+            "policy": quality_gate.get("policy"),
+        }
+        compact_supporting_sources = [
+            {
+                "document_id": item["document_id"],
+                "url": item["url"],
+                "source_role": item["source_role"],
+                "content_excerpt": item.get("content", "")[:1500],
+            }
+            for item in supporting_sources if isinstance(item, dict)
+        ]
         context = json.dumps({
-            "structured_evidence_records": structured_records,
-            "quality_gate": quality_gate,
-            "supporting_official_gpu_software_sources": supporting_sources,
+            "structured_evidence_records": compact_records,
+            "source_inventory": list(source_inventory.values()),
+            "quality_gate": compact_gate,
+            "supporting_official_gpu_software_sources": compact_supporting_sources,
         }, ensure_ascii=False, default=str)
         evidence_urls = {
-            item["source_url"] for item in structured_records
-            if isinstance(item.get("source_url"), str)
+            item["url"] for item in source_inventory.values()
+            if isinstance(item.get("url"), str)
         }
         evidence_urls.update(
-            item["url"] for item in supporting_sources
+            item["url"] for item in compact_supporting_sources
             if isinstance(item, dict) and isinstance(item.get("url"), str)
         )
     else:
