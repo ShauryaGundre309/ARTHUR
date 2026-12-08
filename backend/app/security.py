@@ -38,6 +38,12 @@ TOOL_POLICIES: dict[str, dict[str, Any]] = {
         "description": "Role-separated read-only search for laptop specs, reviews, and prices.",
         "retry_safe": True,
     },
+    "laptop_source_search_batch": {
+        "risk": "low",
+        "permission": "allow",
+        "description": "Batch role-separated read-only search for three laptop candidates.",
+        "retry_safe": True,
+    },
 }
 
 _AUDIT_LOCK = threading.Lock()
