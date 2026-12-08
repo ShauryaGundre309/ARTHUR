@@ -41,6 +41,7 @@ from app.approvals import get_approval_request
 from app.emergency_stop import EmergencyStopActive, ensure_execution_allowed
 from app.tools import classify_research_source, execute_approved_tool, execute_tool, list_tools
 from app.research_evidence import normalize_observations, evaluate_laptop_quality_gate
+from app.cloud_ai import is_enabled as cloud_ai_enabled, request_json as cloud_ai_json
 
 
 
@@ -184,6 +185,18 @@ def _ollama_json(messages: list[dict[str, str]]) -> dict[str, Any]:
 
 
 
+
+def _research_reasoning_json(
+    messages: list[dict[str, str]], *, purpose: str
+) -> dict[str, Any]:
+    """Use the opt-in stronger cloud model for research verification/synthesis.
+
+    Ollama remains the default. If cloud mode is enabled but the API fails or
+    reaches its budget, fail closed instead of silently downgrading quality.
+    """
+    if cloud_ai_enabled():
+        return cloud_ai_json(messages, purpose=purpose)
+    return _ollama_json(messages)
 
 
 def _detect_unavailable_capabilities(
@@ -1272,7 +1285,7 @@ def _synthesize_from_context(
                 + ". Gather qualifying sources before retrying synthesis."
             )
 
-    result = _ollama_json([
+    result = _research_reasoning_json([
         {
             "role": "system",
             "content": (
@@ -1304,7 +1317,7 @@ def _synthesize_from_context(
                 "completed_step_evidence": context,
             }, ensure_ascii=False),
         },
-    ])
+    ], purpose="synthesis")
     answer = result.get("answer")
     sources = result.get("sources_used")
     limitations = result.get("limitations")
@@ -1919,7 +1932,7 @@ def _verify_result(
         },
     ]
 
-    verification = _ollama_json(verifier_messages)
+    verification = _research_reasoning_json(verifier_messages, purpose="verification")
     verdict = verification.get("verdict")
     reason = verification.get("reason")
 
@@ -1968,7 +1981,7 @@ def _verify_result(
                 ),
             },
         ]
-        verification = _ollama_json(retry_messages)
+        verification = _research_reasoning_json(retry_messages, purpose="verification")
         verdict = verification.get("verdict")
         reason = verification.get("reason")
 
