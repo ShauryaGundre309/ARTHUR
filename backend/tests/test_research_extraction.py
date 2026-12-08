@@ -8,7 +8,11 @@ def _source(url, role="official", candidate="Lenovo LOQ 15IRX9"):
         "source_id": "SRC-1",
         "url": url,
         "source_type": role,
-        "content": "Lenovo LOQ 15IRX9 83DV01BHIN Intel Core i7-13650HX RTX 4060 8GB",
+        "content": (
+            "Lenovo LOQ 15IRX9 83DV01BHIN Intel Core i7-13650HX NVIDIA GeForce RTX 4060 "
+            "Graphics Memory 8GB GDDR6 Standard Memory 16GB SSD Storage 1TB "
+            "Display Resolution 1920x1080 Refresh Rate 144Hz Battery Capacity 60Wh"
+        ),
         "candidate_key": "lenovo-loq-15irx9",
         "candidate_name": candidate,
     }
@@ -21,7 +25,11 @@ def test_extraction_calls_model_once_per_source_without_mixing_source_text():
         {
             **_source("https://www.notebookcheck.net/review", "independent_review"),
             "source_id": "SRC-2",
-            "content": "Lenovo LOQ 15IRX9 review. RTX 4060 and Intel Core i7-13650HX.",
+            "content": (
+                "Lenovo LOQ 15IRX9 review. Intel Core i7-13650HX NVIDIA GeForce RTX 4060 "
+                "Graphics Memory 8GB GDDR6 Standard Memory 16GB SSD Storage 1TB "
+                "Display Resolution 1920x1080 Refresh Rate 144Hz Battery Capacity 60Wh."
+            ),
         },
     ]
 
@@ -75,6 +83,9 @@ def test_extraction_rejects_model_identifier_not_present_in_its_own_page():
 
 def test_price_source_can_only_produce_price_evidence():
     source = _source("https://www.amazon.in/product", role="price")
+    source["content"] = (
+        "Lenovo LOQ 15IRX9 83DV01BHIN listed price ₹1,09,990 including offers."
+    )
 
     def model_call(_messages):
         return {
@@ -117,3 +128,34 @@ def test_one_source_model_failure_does_not_discard_other_source_results():
     assert diagnostics["sources_attempted"] == 2
     assert diagnostics["sources_with_observations"] == 1
     assert diagnostics["failure_reasons"]["model extraction failed: RuntimeError"] == 1
+
+
+
+def test_extraction_rejects_spec_value_not_present_in_its_source():
+    source = _source("https://www.lenovo.com/specs")
+    records, diagnostics = extract_source_observations(
+        [source],
+        lambda _messages: {
+            "model_identifier": "83DV01BHIN",
+            "specs": {"cpu": "Intel Core i9-14900HX"},
+        },
+    )
+    assert records == []
+    assert diagnostics["rejected_observation_count"] == 1
+    assert any(
+        "cpu value was not explicitly supported" in reason
+        for reason in diagnostics["failure_reasons"]
+    )
+
+
+def test_extraction_requires_resolution_and_refresh_rate_together():
+    source = _source("https://www.lenovo.com/specs")
+    records, diagnostics = extract_source_observations(
+        [source],
+        lambda _messages: {
+            "model_identifier": "83DV01BHIN",
+            "specs": {"display": {"resolution": "1920x1080", "refresh_rate_hz": None}},
+        },
+    )
+    assert records == []
+    assert diagnostics["accepted_observation_count"] == 0
