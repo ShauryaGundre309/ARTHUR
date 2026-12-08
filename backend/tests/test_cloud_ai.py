@@ -159,3 +159,10 @@ def test_cloud_failure_does_not_silently_fall_back_to_ollama(monkeypatch):
             [{"role": "user", "content": "verify evidence"}],
             purpose="verification",
         )
+
+
+def test_cloud_ai_rejects_unpriced_model_override(monkeypatch):
+    _enable(monkeypatch)
+    monkeypatch.setenv("ARTHUR_CLOUD_AI_MODEL", "some-other-model")
+    with pytest.raises(cloud_ai.CloudAIError, match="pricing guard"):
+        cloud_ai._settings()
