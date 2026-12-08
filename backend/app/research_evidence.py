@@ -55,10 +55,48 @@ def _field_values_match(field: str, left: Any, right: Any) -> bool:
             return amount * 1024 if match.group(2) == "tb" else amount
         a, b = storage_gb(left), storage_gb(right)
         return a is not None and b is not None and a == b
+    if field == "display":
+        def display(value: Any) -> tuple[str | None, int | None]:
+            text = str(value or "").casefold().replace(",", "")
+            resolution_match = re.search(r"(\d{3,4})\s*[x×]\s*(\d{3,4})", text)
+            resolution = None
+            if resolution_match:
+                resolution = f"{int(resolution_match.group(1))}x{int(resolution_match.group(2))}"
+            else:
+                aliases = {
+                    "fhd": "1920x1080", "fullhd": "1920x1080",
+                    "wuxga": "1920x1200", "qhd": "2560x1440",
+                    "wqxga": "2560x1600", "uhd": "3840x2160",
+                }
+                compact = _compact_identifier(text)
+                resolution = next(
+                    (dimensions for alias, dimensions in aliases.items() if alias in compact),
+                    None,
+                )
+            refresh_match = re.search(r"(\d{2,3})\s*hz", text)
+            refresh = int(refresh_match.group(1)) if refresh_match else None
+            return resolution, refresh
+        a, b = display(left), display(right)
+        return a[0] is not None and a[1] is not None and a == b
+    if field in {"cpu", "gpu"}:
+        def core_id(value: Any) -> str | None:
+            compact = _compact_identifier(str(value))
+            patterns = (
+                r"i[3579]\d{4,5}[a-z]{0,3}|"
+                r"ryzen[3579]\d{4}[a-z]{0,3}|"
+                r"ultra[3579]\d{3}[a-z]{0,2}|"
+                r"rtx\d{4}(?:ti)?|gtx\d{4}(?:ti)?|"
+                r"rx\d{3,4}[a-z]{0,2}|arc[a-z]?\d{3,4}[a-z]?"
+            )
+            match = re.search(patterns, compact)
+            return match.group() if match else compact
+        a, b = core_id(left), core_id(right)
+        return bool(a and b and a == b)
     a, b = _compact_identifier(str(left)), _compact_identifier(str(right))
     if not a or not b:
         return False
     return a == b or (min(len(a), len(b)) >= 5 and (a in b or b in a))
+
 
 
 def _valid_url(value: Any) -> bool:
