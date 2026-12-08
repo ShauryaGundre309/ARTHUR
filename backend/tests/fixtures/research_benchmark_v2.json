@@ -12,23 +12,49 @@
       "benchmark_id": "lenovo-loq-15-gen-9-83dv00fxus",
       "laptop_name": "Lenovo LOQ 15IRX9",
       "model_number": "83DV00FXUS",
-      "accepted_identifiers": ["83DV00FXUS"],
+      "accepted_identifiers": [
+        "83DV00FXUS"
+      ],
       "expected": {
-        "cpu": {"value": "Intel Core i7-13650HX"},
-        "gpu": {"value": "NVIDIA GeForce RTX 4060"},
-        "vram_gb": {"value": 8},
-        "ram_gb": {"value": 16},
-        "storage": {"value": "512GB"},
-        "display": {"value": "1920x1080 144Hz"},
-        "battery_wh": {"value": 60},
-        "price_inr": {"value": null}
+        "cpu": {
+          "value": "Intel Core i7-13650HX"
+        },
+        "gpu": {
+          "value": "NVIDIA GeForce RTX 4060"
+        },
+        "vram_gb": {
+          "value": 8
+        },
+        "ram_gb": {
+          "value": 16
+        },
+        "storage": {
+          "value": "512GB"
+        },
+        "display": {
+          "value": "1920x1080 144Hz"
+        },
+        "battery_wh": {
+          "value": 60
+        },
+        "price_inr": {
+          "value": null
+        }
       },
       "sources": [
         {
           "url": "https://psref.lenovo.com/Detail/LOQ/LOQ_15IRX9?M=83DV00FXUS",
           "role": "official",
           "configuration_scope": "exact",
-          "supports_fields": ["cpu", "gpu", "vram_gb", "ram_gb", "storage", "display", "battery_wh"],
+          "supports_fields": [
+            "cpu",
+            "gpu",
+            "vram_gb",
+            "ram_gb",
+            "storage",
+            "display",
+            "battery_wh"
+          ],
           "validation_note": "Lenovo PSREF page explicitly identifies part number 83DV00FXUS and lists the scored configuration."
         },
         {
@@ -44,30 +70,63 @@
       "benchmark_id": "acer-nitro-v16-anv16-41-r5j0",
       "laptop_name": "Acer Nitro V 16",
       "model_number": "ANV16-41-R5J0",
-      "accepted_identifiers": ["ANV16-41-R5J0"],
+      "accepted_identifiers": [
+        "ANV16-41-R5J0"
+      ],
       "expected": {
-        "cpu": {"value": "AMD Ryzen 7 8845HS"},
-        "gpu": {"value": "NVIDIA GeForce RTX 4060"},
-        "vram_gb": {"value": 8},
-        "ram_gb": {"value": 16},
-        "storage": {"value": "1TB"},
-        "display": {"value": "1920x1200 165Hz"},
-        "battery_wh": {"value": 59},
-        "price_inr": {"value": null}
+        "cpu": {
+          "value": "AMD Ryzen 7 8845HS"
+        },
+        "gpu": {
+          "value": "NVIDIA GeForce RTX 4060"
+        },
+        "vram_gb": {
+          "value": 8
+        },
+        "ram_gb": {
+          "value": 16
+        },
+        "storage": {
+          "value": "1TB"
+        },
+        "display": {
+          "value": "1920x1200 165Hz"
+        },
+        "battery_wh": {
+          "value": 59
+        },
+        "price_inr": {
+          "value": null
+        }
       },
       "sources": [
         {
           "url": "https://store.acer.com/en-us/nitro-v-16-gaming-laptop-anv16-41-r5j0",
           "role": "official",
           "configuration_scope": "exact",
-          "supports_fields": ["cpu", "gpu", "vram_gb", "ram_gb", "storage", "display", "battery_wh"],
+          "supports_fields": [
+            "cpu",
+            "gpu",
+            "vram_gb",
+            "ram_gb",
+            "storage",
+            "display",
+            "battery_wh"
+          ],
           "validation_note": "Acer product page identifies ANV16-41-R5J0 and lists the exact CPU, GPU, memory, storage, display and battery capacity."
         },
         {
           "url": "https://www.rtings.com/laptop/reviews/acer/nitro-v-16-2024",
           "role": "independent_review",
           "configuration_scope": "exact",
-          "supports_fields": ["cpu", "gpu", "vram_gb", "ram_gb", "storage", "display"],
+          "supports_fields": [
+            "cpu",
+            "gpu",
+            "vram_gb",
+            "ram_gb",
+            "storage",
+            "display"
+          ],
           "validation_note": "RTINGS explicitly states its tested unit model number ANV16-41-R5J0 and lists the tested configuration."
         }
       ]
@@ -76,23 +135,48 @@
       "benchmark_id": "dell-g16-7630-gn763089xgy001omnz",
       "laptop_name": "Dell G16 7630",
       "model_number": "gn763089xgy001omnz",
-      "accepted_identifiers": ["gn763089xgy001omnz", "G16 7630"],
+      "accepted_identifiers": [
+        "gn763089xgy001omnz"
+      ],
       "expected": {
-        "cpu": {"value": "Intel Core i7-13650HX"},
-        "gpu": {"value": "NVIDIA GeForce RTX 4060"},
-        "vram_gb": {"value": 8},
-        "ram_gb": {"value": 16},
-        "storage": {"value": "1TB"},
-        "display": {"value": "2560x1600 165Hz"},
-        "battery_wh": {"value": null},
-        "price_inr": {"value": null}
+        "cpu": {
+          "value": "Intel Core i7-13650HX"
+        },
+        "gpu": {
+          "value": "NVIDIA GeForce RTX 4060"
+        },
+        "vram_gb": {
+          "value": 8
+        },
+        "ram_gb": {
+          "value": 16
+        },
+        "storage": {
+          "value": "1TB"
+        },
+        "display": {
+          "value": "2560x1600 165Hz"
+        },
+        "battery_wh": {
+          "value": null
+        },
+        "price_inr": {
+          "value": null
+        }
       },
       "sources": [
         {
           "url": "https://www.dell.com/en-nz/shop/gaming-laptops-pcs-and-accessories/g16-gaming-laptop/spd/g-series-16-7630-laptop/gn763089xgy001omnz",
           "role": "official",
           "configuration_scope": "exact",
-          "supports_fields": ["cpu", "gpu", "vram_gb", "ram_gb", "storage", "display"],
+          "supports_fields": [
+            "cpu",
+            "gpu",
+            "vram_gb",
+            "ram_gb",
+            "storage",
+            "display"
+          ],
           "validation_note": "Dell order code GN763089XGY001OMNZ page lists the exact scored CPU, GPU, memory, storage and display configuration. Battery capacity is not scored because this page does not establish it."
         },
         {
