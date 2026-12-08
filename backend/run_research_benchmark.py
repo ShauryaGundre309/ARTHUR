@@ -100,7 +100,7 @@ def run_benchmark() -> dict:
         "model_count": len(LAPTOP_BENCHMARK),
         "sources_requested": len(requested_urls),
         "sources_extracted": len(source_payload),
-        "failed_source_batches": sum(value for value in failures if isinstance(value, int)),
+        "failed_source_count": sum(value for value in failures if isinstance(value, int)),
         "rejected_observations": rejected_count,
         "score": score,
         "observations": accepted,
