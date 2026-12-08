@@ -427,6 +427,67 @@ def laptop_source_search(model: str, brand: str) -> dict[str, Any]:
     }
 
 
+def laptop_source_search_batch(candidates: list[dict[str, str]]) -> dict[str, Any]:
+    """Run role-separated searches for exactly three discovered laptop candidates."""
+    if not isinstance(candidates, list) or len(candidates) != 3:
+        raise ValueError("Provide exactly three shortlisted laptop candidates.")
+    cleaned = []
+    seen = set()
+    for index, candidate in enumerate(candidates, start=1):
+        if not isinstance(candidate, dict) or set(candidate) != {"model", "brand"}:
+            raise ValueError("Each candidate must contain exactly model and brand.")
+        model = candidate.get("model")
+        brand = candidate.get("brand")
+        if not isinstance(model, str) or not model.strip() or len(model) > 180:
+            raise ValueError(f"Candidate {index} has an invalid model name.")
+        if not isinstance(brand, str) or not brand.strip():
+            raise ValueError(f"Candidate {index} has an invalid manufacturer.")
+        key = "".join(ch for ch in model.casefold() if ch.isalnum())
+        if key in seen:
+            raise ValueError("Candidate models must be unique.")
+        seen.add(key)
+        cleaned.append({"model": model.strip(), "brand": brand.strip().casefold()})
+
+    results = []
+    errors = []
+    for index, candidate in enumerate(cleaned, start=1):
+        try:
+            result = laptop_source_search(candidate["model"], candidate["brand"])
+            role_results = []
+            for bucket in result["research_by_role"]:
+                # Keep at most two candidate URLs per role; the extraction step
+                # selects one URL per role and candidate, fitting web_extract's
+                # bounded ten-URL request.
+                role_results.append({
+                    **bucket,
+                    "results": bucket.get("results", [])[:2],
+                })
+            results.append({
+                "candidate_id": f"CAND-{index:02d}",
+                "model": candidate["model"],
+                "brand": candidate["brand"],
+                "research_by_role": role_results,
+            })
+        except Exception as exc:
+            errors.append({
+                "candidate_id": f"CAND-{index:02d}",
+                "model": candidate["model"],
+                "error_type": type(exc).__name__,
+                "message": str(exc)[:300],
+            })
+    return {
+        "candidate_count": len(cleaned),
+        "completed_candidate_searches": len(results),
+        "candidates": results,
+        "errors": errors,
+        "note": (
+            "Each candidate has separate official-specification, independent-review, "
+            "and retailer-price buckets. Search results are leads, not verified facts. "
+            "Extract one source from each role bucket for every candidate."
+        ),
+    }
+
+
 # Only explicitly registered tools are available.
 ToolFunction = Callable[..., dict[str, Any]]
 
@@ -435,6 +496,7 @@ TOOLS: dict[str, ToolFunction] = {
     "web_search": web_search,
     "web_extract": web_extract,
     "laptop_source_search": laptop_source_search,
+    "laptop_source_search_batch": laptop_source_search_batch,
 }
 
 
@@ -473,6 +535,14 @@ def list_tools() -> list[dict[str, str]]:
                 "Brand must be in the supported manufacturer allowlist."
             ),
         },
+        {
+            "name": "laptop_source_search_batch",
+            "description": (
+                "Search exactly three shortlisted laptop models, with separate official, "
+                "independent-review, and Indian-price buckets for each. Requires candidates: "
+                "a list of exactly three objects, each with model and brand."
+            ),
+        },
     ]
 
 
@@ -492,6 +562,8 @@ def _validate_tool_arguments(name: str, arguments: dict[str, Any]) -> None:
         )
     if name == "laptop_source_search" and set(arguments) != {"model", "brand"}:
         raise ValueError("Laptop source search requires exactly model and brand.")
+    if name == "laptop_source_search_batch" and set(arguments) != {"candidates"}:
+        raise ValueError("Laptop source search batch requires exactly candidates.")
 
 
 def _run_registered_tool(
