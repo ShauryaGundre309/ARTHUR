@@ -1487,11 +1487,42 @@ def _laptop_gpu_compatibility_query(completed_context: list[dict[str, Any]]) -> 
     )
     return query[:400]
 
+
+def _required_gpu_doc_domains(
+    completed_context: list[dict[str, Any]],
+) -> list[str]:
+    """Require vendor documentation for GPUs actually found in candidate pages."""
+    source_index, _candidates = _laptop_batch_source_index(completed_context)
+    page_text = []
+    for step in completed_context:
+        tool, result = _saved_step_tool_result(step)
+        if tool != "web_extract" or not isinstance(result, dict):
+            continue
+        for item in result.get("results", []):
+            if (
+                isinstance(item, dict)
+                and item.get("url") in source_index
+                and isinstance(item.get("content"), str)
+            ):
+                page_text.append(item["content"][:12000])
+    corpus = " ".join(page_text).casefold()
+    required = []
+    if re.search(r"\\b(?:rtx|geforce)\\s*\\d{4}|nvidia", corpus):
+        required.append("nvidia.com")
+    if re.search(r"\\bradeon\\s+rx\\s*\\d{3,4}|\\brx\\s*\\d{3,4}[a-z]?", corpus):
+        required.append("amd.com")
+    if re.search(r"\\barc\\s+[a-z]?\\d{3,4}|\\bintel\\s+arc\\b", corpus):
+        required.append("intel.com")
+    if required:
+        required.append("pytorch.org")
+    return required
+
 def _extract_gpu_compatibility_urls(
     completed_context: list[dict[str, Any]],
 ) -> list[str]:
     """Select official GPU framework/driver documentation from the preceding search."""
     urls = []
+    required_domains = _required_gpu_doc_domains(completed_context)
     for step in completed_context:
         if "gpu compute and ai/ml software compatibility" not in str(
             step.get("step_title", "")
@@ -1515,6 +1546,11 @@ def _extract_gpu_compatibility_urls(
             ):
                 continue
             host = (urlsplit(url).hostname or "").casefold()
+            if required_domains and not any(
+                host == domain or host.endswith("." + domain)
+                for domain in required_domains
+            ):
+                continue
             if not any(
                 host == domain or host.endswith("." + domain)
                 for domain in ("nvidia.com", "amd.com", "intel.com", "pytorch.org")
@@ -1522,7 +1558,21 @@ def _extract_gpu_compatibility_urls(
                 continue
             if url not in urls:
                 urls.append(url)
-    return urls[:3]
+    # At most one suitable page per required domain. Fail closed if a vendor
+    # or PyTorch source was not found in the preceding results.
+    if required_domains:
+        found_domains = {
+            domain
+            for domain in required_domains
+            if any(
+                (urlsplit(url).hostname or "").casefold() == domain
+                or (urlsplit(url).hostname or "").casefold().endswith("." + domain)
+                for url in urls
+            )
+        }
+        if found_domains != set(required_domains):
+            return []
+    return urls[:len(required_domains)] if required_domains else urls[:3]
 
 
 def _collect_laptop_supporting_sources(
