@@ -39,7 +39,7 @@ from app.missions import (
 
 from app.approvals import get_approval_request
 from app.emergency_stop import EmergencyStopActive, ensure_execution_allowed
-from app.tools import execute_approved_tool, execute_tool, list_tools
+from app.tools import (\n    classify_research_source, execute_approved_tool, execute_tool, list_tools,\n)
 
 
 
@@ -1204,6 +1204,24 @@ def _synthesize_from_context(
         r"""https?://[^\s"'<>]+""",
         context,
     ))
+
+    goal_text = str(mission.get("goal", "")).casefold()
+    if "official" in goal_text and "independent" in goal_text:
+        source_types = {
+            classify_research_source(url) for url in evidence_urls
+        }
+        missing = []
+        if "official" not in source_types:
+            missing.append("official manufacturer documentation")
+        if "independent_review" not in source_types:
+            missing.append("independent review coverage")
+        if missing:
+            raise MissionExecutionError(
+                "Cannot produce a confident recommendation: saved research evidence "
+                "is missing " + " and ".join(missing)
+                + ". Gather qualifying sources before retrying synthesis."
+            )
+
     normalized_sources: list[dict[str, Any]] = []
     for item in sources:
         if not isinstance(item, dict):
@@ -1696,6 +1714,40 @@ def _verify_result(
         return _independently_verify_calculation(expression, tool_result)
 
 
+
+    # A step that explicitly asks for official specifications AND independent
+    # reviews must contain both source classes. Retailer pages and snippets do
+    # not satisfy either requirement by themselves.
+    step_text = f"{step.get('title', '')} {step.get('description', '')}".casefold()
+    if (
+        tool_name == "web_extract"
+        and "official" in step_text
+        and "independent" in step_text
+    ):
+        extracted = (
+            tool_result.get("results", [])
+            if isinstance(tool_result, dict)
+            else []
+        )
+        source_types = {
+            classify_research_source(item.get("url"))
+            for item in extracted
+            if isinstance(item, dict)
+        }
+        missing = []
+        if "official" not in source_types:
+            missing.append("official manufacturer documentation")
+        if "independent_review" not in source_types:
+            missing.append("independent review coverage")
+        if missing:
+            return {
+                "verdict": "uncertain",
+                "reason": (
+                    "The extracted sources do not meet the requested evidence mix; "
+                    "missing: " + ", ".join(missing)
+                    + ". Retailer claims and search snippets are not substitutes."
+                ),
+            }
 
     evidence = json.dumps(
 
