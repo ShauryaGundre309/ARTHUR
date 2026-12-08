@@ -186,8 +186,9 @@ def request_json(messages: list[dict[str, str]], *, purpose: str) -> dict:
         purpose, model, len(prompt), monthly_budget, per_call_budget
     )
     usage = None
-    response_received = False
+    request_attempted = False
     try:
+        request_attempted = True
         response = httpx.post(
             API_URL,
             headers={
@@ -202,7 +203,6 @@ def request_json(messages: list[dict[str, str]], *, purpose: str) -> dict:
             },
             timeout=120.0,
         )
-        response_received = True
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict):
@@ -235,7 +235,7 @@ def request_json(messages: list[dict[str, str]], *, purpose: str) -> dict:
     except ValueError as exc:
         raise CloudAIError("OpenAI returned an unreadable API response.") from exc
     finally:
-        if not response_received:
+        if not request_attempted:
             _release(request_id)
         elif usage is None:
             # _settle() is called only after decoding a valid response payload.
