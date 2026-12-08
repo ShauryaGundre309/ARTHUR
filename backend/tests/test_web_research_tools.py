@@ -130,3 +130,43 @@ def test_web_extract_includes_conservative_source_type(monkeypatch):
     result = tools.web_extract(["https://www.notebookcheck.net/review"])
 
     assert result["results"][0]["source_type"] == "independent_review"
+
+
+def test_laptop_source_search_runs_three_separate_role_queries(monkeypatch):
+    calls = []
+
+    def fake_search(query):
+        calls.append(query)
+        if "specifications" in query:
+            return {"results": [{
+                "title": "Specs", "url": "https://www.asus.com/laptops/specs",
+                "snippet": "Official specs",
+            }]}
+        if "review" in query:
+            return {"results": [{
+                "title": "Review", "url": "https://www.notebookcheck.net/review",
+                "snippet": "Independent test",
+            }]}
+        return {"results": [{
+            "title": "Price", "url": "https://www.amazon.in/product",
+            "snippet": "Price listing",
+        }]}
+
+    monkeypatch.setattr(tools, "web_search", fake_search)
+    result = tools.laptop_source_search("ROG Zephyrus G16", "asus")
+
+    assert len(calls) == 3
+    assert [item["source_role"] for item in result["research_by_role"]] == [
+        "official", "independent_review", "price"
+    ]
+    assert all(item["candidate_count"] == 1 for item in result["research_by_role"])
+
+
+def test_laptop_source_search_rejects_unknown_manufacturer():
+    with pytest.raises(ValueError, match="allowlist"):
+        tools.laptop_source_search("Unknown Laptop", "unknown-brand")
+
+
+def test_laptop_source_search_is_registered_and_allowed():
+    assert "laptop_source_search" in tools.TOOLS
+    assert security.get_tool_policy("laptop_source_search")["permission"] == "allow"
