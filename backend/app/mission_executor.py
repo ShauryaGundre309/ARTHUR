@@ -1435,6 +1435,14 @@ def _select_action(
                     'For web_extract, return exactly '
                     '{"tool":"web_extract","arguments":'
                     '{"urls":["https://example.com/source"]}}. '
+                    'For laptop_source_search, return exactly '
+                    '{"tool":"laptop_source_search","arguments":'
+                    '{"model":"exact laptop model","brand":"asus"}}. '
+                    "For laptop research, identify candidate models first, then call "
+                    "laptop_source_search separately for EACH model. This performs distinct "
+                    "official-specification, independent-review, and Indian-price searches. "
+                    "Extract only URLs returned in the matching role bucket. Retailer pages "
+                    "must never be used as official specifications or independent reviews. "
                     "Use web_search to discover candidate sources, then web_extract "
                     "to inspect up to five relevant public source URLs. Prefer official "
                     "manufacturer or primary documentation for specifications and independent "
