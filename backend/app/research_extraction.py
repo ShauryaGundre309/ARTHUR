@@ -100,13 +100,13 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
         if expected is None:
             return False
         expected_text = str(value).casefold()
-        unit_match = re.search(r"(\\d+(?:\\.\\d+)?)\\s*(tb|gb)", expected_text)
+        unit_match = re.search(r"(\d+(?:\.\d+)?)\s*(tb|gb)", expected_text)
         if not unit_match:
             return False
         amount = float(unit_match.group(1))
         unit = unit_match.group(2)
         expected_gb = amount * 1024 if unit == "tb" else amount
-        for match in re.finditer(r"(\\d+(?:\\.\\d+)?)\\s*(tb|gb)", text):
+        for match in re.finditer(r"(\d+(?:\.\d+)?)\s*(tb|gb)", text):
             amount_seen = float(match.group(1))
             unit_seen = match.group(2)
             seen_gb = amount_seen * 1024 if unit_seen == "tb" else amount_seen
@@ -119,13 +119,13 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
     if field == "display":
         resolution, refresh = (None, None)
         if isinstance(value, str):
-            resolution_match = re.search(r"(\\d{3,4})\\s*[x×]\\s*(\\d{3,4})", value.casefold())
+            resolution_match = re.search(r"(\d{3,4})\s*[x×]\s*(\d{3,4})", value.casefold())
             if resolution_match:
                 resolution = (
                     int(resolution_match.group(1)),
                     int(resolution_match.group(2)),
                 )
-            refresh_match = re.search(r"(\\d{2,3})\\s*hz", value.casefold())
+            refresh_match = re.search(r"(\d{2,3})\s*hz", value.casefold())
             refresh = int(refresh_match.group(1)) if refresh_match else None
         if resolution is None and isinstance(value, str):
             aliases = {
@@ -141,18 +141,18 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
         if resolution is None or refresh is None:
             return False
         resolution_in_source = bool(re.search(
-            rf"\\b{resolution[0]}\\s*[x×]\\s*{resolution[1]}\\b", text
+            rf"\b{resolution[0]}\s*[x×]\s*{resolution[1]}\b", text
         ))
         if not resolution_in_source:
             alias_text = {
-                (1920, 1080): r"\\bfhd\\b|\\bfull hd\\b",
-                (1920, 1200): r"\\bwuxga\\b",
-                (2560, 1440): r"\\bqhd\\b",
-                (2560, 1600): r"\\bwqxga\\b",
-                (3840, 2160): r"\\buhd\\b",
+                (1920, 1080): r"\bfhd\b|\bfull hd\b",
+                (1920, 1200): r"\bwuxga\b",
+                (2560, 1440): r"\bqhd\b",
+                (2560, 1600): r"\bwqxga\b",
+                (3840, 2160): r"\buhd\b",
             }.get(resolution, "")
             resolution_in_source = bool(alias_text and re.search(alias_text, text))
-        refresh_in_source = bool(re.search(rf"\\b{refresh}\\s*hz\\b", text))
+        refresh_in_source = bool(re.search(rf"\b{refresh}\s*hz\b", text))
         return resolution_in_source and refresh_in_source
 
     if field in {"vram_gb", "ram_gb", "battery_wh", "price_inr"}:
@@ -162,19 +162,19 @@ def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
         number_text = re.escape(str(int(number)) if float(number).is_integer() else str(number))
         if field == "vram_gb":
             labels = r"(?:graphics memory|video memory|gpu memory|vram)"
-            unit = r"\\s*gb"
+            unit = r"\s*gb"
         elif field == "ram_gb":
-            labels = r"(?:standard memory|system memory|installed memory|memory configuration|\\bram\\b)"
-            unit = r"\\s*gb"
+            labels = r"(?:standard memory|system memory|installed memory|memory configuration|\bram\b)"
+            unit = r"\s*gb"
         elif field == "battery_wh":
             labels = r"(?:battery(?: information| capacity| energy)?|battery life)"
-            unit = r"\\s*wh"
+            unit = r"\s*wh"
         else:
-            labels = r"(?:price|mrp|selling price|\\binr\\b|₹|\\brs\\.?\\b)"
+            labels = r"(?:price|mrp|selling price|\binr\b|₹|\brs\.?\b)"
             unit = ""
         if field == "price_inr":
-            for match in re.finditer(r"(?:₹|\\binr\\b|\\brs\\.?\\b)\\s*([\\d,]+)", text, re.IGNORECASE):
-                digits = re.sub(r"\\D", "", match.group(1))
+            for match in re.finditer(r"(?:₹|\binr\b|\brs\.?\b)\s*([\d,]+)", text, re.IGNORECASE):
+                digits = re.sub(r"\D", "", match.group(1))
                 if digits and float(digits) == number:
                     return True
         patterns = (
