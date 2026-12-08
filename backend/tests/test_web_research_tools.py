@@ -44,11 +44,10 @@ def test_web_search_uses_advanced_search_and_returns_bounded_sources(monkeypatch
 
 def test_web_extract_returns_source_content_and_failure_count(monkeypatch):
     monkeypatch.setenv("TAVILY_API_KEY", "test-key")
-    captured = {}
+    calls = []
 
     def fake_post(url, **kwargs):
-        captured["url"] = url
-        captured.update(kwargs)
+        calls.append((url, kwargs))
         return FakeResponse({
             "results": [
                 {
@@ -69,8 +68,10 @@ def test_web_extract_returns_source_content_and_failure_count(monkeypatch):
         "https://broken.example",
     ])
 
-    assert captured["url"] == tools.TAVILY_EXTRACT_URL
-    assert captured["json"]["extract_depth"] == "advanced"
+    assert calls[0][0] == tools.TAVILY_EXTRACT_URL
+    assert calls[0][1]["json"]["extract_depth"] == "advanced"
+    assert len(calls) == 3
+    assert all(call[0] == tools.TAVILY_URL for call in calls[1:])
     assert result["requested_count"] == 2
     assert result["extracted_count"] == 1
     assert result["failed_count"] == 1
