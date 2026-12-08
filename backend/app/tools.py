@@ -218,7 +218,7 @@ _OFFICIAL_SOURCE_DOMAINS = (
     "asus.com", "lenovo.com", "hp.com", "dell.com", "acer.com",
     "msi.com", "apple.com", "gigabyte.com", "razer.com",
     "frameworkcomputer.com", "samsung.com", "intel.com", "nvidia.com",
-    "amd.com", "microsoft.com",
+    "amd.com", "microsoft.com", "pytorch.org",
 )
 _INDEPENDENT_REVIEW_DOMAINS = (
     "notebookcheck.net", "notebookcheck.com", "gadgets360.com", "tomshardware.com",
