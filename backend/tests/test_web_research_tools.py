@@ -56,7 +56,11 @@ def test_web_extract_returns_source_content_and_failure_count(monkeypatch):
                     "raw_content": "# Specifications\nGPU memory: 8 GB",
                 }
             ],
-            "failed_results": [{"url": "https://broken.example"}],
+            "failed_results": [{
+                "url": "https://broken.example",
+                "error": "Could not retrieve page",
+                "error_code": "extract_failed",
+            }],
         })
 
     monkeypatch.setattr(tools.httpx, "post", fake_post)
@@ -66,6 +70,11 @@ def test_web_extract_returns_source_content_and_failure_count(monkeypatch):
     assert captured["json"]["extract_depth"] == "advanced"
     assert result["extracted_count"] == 1
     assert result["failed_count"] == 1
+    assert result["failed_results"] == [{
+        "url": "https://broken.example",
+        "error": "Could not retrieve page",
+        "error_code": "extract_failed",
+    }]
     assert "GPU memory: 8 GB" in result["results"][0]["content"]
 
 
