@@ -1135,6 +1135,129 @@ def _normalize_action(
 
 
 
+def _is_synthesis_step(
+    step: dict[str, Any],
+    completed_context: list[dict[str, Any]],
+) -> bool:
+    """Recognize a final reasoning deliverable that should synthesize saved evidence."""
+    if not completed_context:
+        return False
+    text = f"{step.get('title', '')} {step.get('description', '')}".casefold()
+    return bool(re.search(
+        r"\\b(recommend(?:ation)?|synthesi[sz]e|synthesis|summari[sz]e|summary|"
+        r"final answer|final report|conclusion|conclude|write the report)\\b",
+        text,
+    ))
+
+
+def _synthesize_from_context(
+    mission: dict[str, Any],
+    step: dict[str, Any],
+    completed_context: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Create a final deliverable from saved results without invoking an external tool."""
+    context = json.dumps(completed_context, ensure_ascii=False, default=str)
+    if len(context) > 24000:
+        context = context[:24000] + " [CONTEXT TRUNCATED]"
+    result = _ollama_json([
+        {
+            "role": "system",
+            "content": (
+                "You are ARTHUR's mission synthesis engine. Produce a useful final "
+                "answer using ONLY the supplied completed-step evidence. Do not browse, "
+                "invent facts, fill gaps from memory, or claim independent verification "
+                "unless the evidence explicitly demonstrates it. Distinguish manufacturer "
+                "specifications, independent reviews, retailer claims, and search snippets. "
+                "If sources disagree or evidence is incomplete, say so. Cite source URLs "
+                "inline in the answer using only URLs present in the supplied evidence. "
+                "Return one JSON object with exactly these fields: answer (non-empty string), "
+                "sources_used (array of objects with url and supported_claims fields), "
+                "limitations (array of strings). Every sources_used.url MUST exactly match "
+                "a URL in the supplied evidence. Do not create URLs. Keep the answer "
+                "directly responsive to the mission goal and current step."
+            ),
+        },
+        {
+            "role": "user",
+            "content": json.dumps({
+                "mission_goal": mission["goal"],
+                "final_step": {
+                    "title": step["title"],
+                    "description": step["description"],
+                },
+                "completed_step_evidence": context,
+            }, ensure_ascii=False),
+        },
+    ])
+    answer = result.get("answer")
+    sources = result.get("sources_used")
+    limitations = result.get("limitations")
+    if not isinstance(answer, str) or not answer.strip():
+        raise MissionExecutionError("Mission synthesis returned an empty answer.")
+    if not isinstance(sources, list) or not isinstance(limitations, list):
+        raise MissionExecutionError(
+            "Mission synthesis must include source references and limitations."
+        )
+
+    # Citation allowlist: synthesis may cite only URLs actually present in saved evidence.
+    evidence_urls = set(re.findall(
+        r"https?://[^\\s\\\"'<>]+",
+        context,
+    ))
+    normalized_sources: list[dict[str, Any]] = []
+    for item in sources:
+        if not isinstance(item, dict):
+            raise MissionExecutionError("Mission synthesis returned an invalid source entry.")
+        url = item.get("url")
+        claims = item.get("supported_claims")
+        if not isinstance(url, str) or url not in evidence_urls:
+            raise MissionExecutionError(
+                "Mission synthesis cited a URL that was not present in saved evidence."
+            )
+        if not isinstance(claims, list) or not all(
+            isinstance(claim, str) and claim.strip() for claim in claims
+        ):
+            raise MissionExecutionError("Mission synthesis returned invalid source claims.")
+        normalized_sources.append({
+            "url": url,
+            "supported_claims": [claim.strip()[:500] for claim in claims[:10]],
+        })
+    if evidence_urls and not normalized_sources:
+        raise MissionExecutionError(
+            "Mission synthesis did not cite any URLs from the available research evidence."
+        )
+    if not all(isinstance(item, str) and item.strip() for item in limitations):
+        raise MissionExecutionError("Mission synthesis returned invalid limitations.")
+    return {
+        "answer": answer.strip()[:16000],
+        "sources_used": normalized_sources,
+        "limitations": [item.strip()[:1000] for item in limitations[:20]],
+    }
+
+
+def _verify_synthesis_result(result: dict[str, Any]) -> dict[str, str]:
+    """Apply deterministic structural checks; do not ask the same model to verify itself."""
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("answer"), str)
+        or not result["answer"].strip()
+        or not isinstance(result.get("sources_used"), list)
+        or not isinstance(result.get("limitations"), list)
+    ):
+        return {
+            "verdict": "not_verified",
+            "reason": "The synthesis output failed its required structure checks.",
+        }
+    return {
+        "verdict": "verified",
+        "reason": (
+            "The final answer passed structural validation and every cited URL "
+            "was checked against the saved mission evidence. This does not independently "
+            "prove the factual accuracy of the underlying sources."
+        ),
+    }
+
+
 def _select_action(
 
     mission: dict[str, Any],
@@ -1849,6 +1972,13 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                 )
                 tool_result = approved_result["tool_result"]
                 ensure_execution_allowed()
+            elif _is_synthesis_step(step, completed_context):
+                # Internal reasoning is not an external tool call and does not
+                # bypass the registered-tool policy or create a fake tool attempt.
+                action = {"tool": "mission_synthesis", "arguments": {}}
+                tool_result = _synthesize_from_context(
+                    mission, step, completed_context
+                )
             else:
                 action = _select_action(
                     mission,
@@ -1884,14 +2014,17 @@ def execute_mission(mission_id: str) -> dict[str, Any]:
                     change_mission_status(mission_id, "paused")
                     return get_mission(mission_id)
 
-            verification = _verify_result(
-                mission=mission,
-                step=step,
-                tool_name=action["tool"],
-                tool_result=tool_result,
-                completed_context=completed_context,
-                tool_arguments=action["arguments"],
-            )
+            if action["tool"] == "mission_synthesis":
+                verification = _verify_synthesis_result(tool_result)
+            else:
+                verification = _verify_result(
+                    mission=mission,
+                    step=step,
+                    tool_name=action["tool"],
+                    tool_result=tool_result,
+                    completed_context=completed_context,
+                    tool_arguments=action["arguments"],
+                )
 
             ensure_execution_allowed()
             if verification["verdict"] != "verified":
