@@ -16,7 +16,7 @@ def _candidate_data():
     values = [
         ("Lenovo LOQ 15IRX9", "lenovo", "83DV01BHIN", "lenovo"),
         ("Acer Nitro V16 ANV16-41-R5AT", "acer", "ANV16-41-R5AT", "acer"),
-        ("Dell G16 7630", "dell", "G16 7630", "dell"),
+        ("Dell G16 7630", "dell", "GN763089XGY001OMNZ", "dell"),
     ]
     candidates = []
     extracted = []
@@ -239,7 +239,7 @@ def test_laptop_evidence_extraction_integrates_three_roles_per_candidate(monkeyp
     def fake_ollama(messages):
         payload = json.loads(messages[1]["content"])
         identifier = next(
-            token for token in ("83DV01BHIN", "ANV16-41-R5AT", "G16 7630")
+            token for token in ("83DV01BHIN", "ANV16-41-R5AT", "GN763089XGY001OMNZ")
             if token in payload["source_page_text"]
         )
         if payload["source_role"] == "price":

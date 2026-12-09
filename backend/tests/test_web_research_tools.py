@@ -379,3 +379,39 @@ def test_web_extract_discards_provider_results_for_unrequested_urls(monkeypatch)
     assert result["extracted_count"] == 1
     assert result["results"][0]["url"] == requested
     assert result["results"][0]["content"] == requested_content
+
+
+def test_web_extract_preserves_review_pages_over_120k_characters(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    long_content = ("Review detail and testing notes. " * 4200) + "Late-page battery capacity: 86Wh."
+    monkeypatch.setattr(
+        tools.httpx, "post",
+        lambda *_args, **_kwargs: FakeResponse({
+            "results": [{"url": "https://www.notebookcheck.net/long-review",
+                         "raw_content": long_content}],
+            "failed_results": [],
+        }),
+    )
+    result = tools.web_extract(["https://www.notebookcheck.net/long-review"])
+    assert len(result["results"][0]["content"]) > 120000
+    assert result["results"][0]["content"] == long_content
+    assert result["results"][0]["truncated"] is False
+
+
+def test_provider_metadata_is_only_returned_for_snapshot_mode(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    monkeypatch.setattr(
+        tools.httpx, "post",
+        lambda *_args, **_kwargs: FakeResponse({
+            "results": [{"url": "https://www.notebookcheck.net/review",
+                         "title": "Test review", "raw_content": "GPU: RTX 4060"}],
+            "failed_results": [],
+        }),
+    )
+    compact = tools.web_extract(["https://www.notebookcheck.net/review"])
+    detailed = tools.web_extract(
+        ["https://www.notebookcheck.net/review"], include_provider_response=True
+    )
+    assert "provider_response" not in compact["results"][0]
+    assert detailed["results"][0]["provider_response"]["provider"] == "tavily"
+    assert detailed["results"][0]["provider_response"]["result_metadata"]["title"] == "Test review"

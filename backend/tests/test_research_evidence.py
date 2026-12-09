@@ -7,9 +7,9 @@ from app.research_evidence import normalize_observations, evaluate_laptop_qualit
 
 def _source_map():
     return {
-        "https://www.asus.com/specs": {"source_type": "official", "source_id": "S1", "source_text": "ROG-ABC123 LEGION-XYZ456 PREDATOR-DEF789"},
-        "https://www.notebookcheck.net/review": {"source_type": "independent_review", "source_id": "S2", "source_text": "ROG-ABC123 LEGION-XYZ456 PREDATOR-DEF789"},
-        "https://www.amazon.in/listing": {"source_type": "price", "source_id": "S3", "source_text": "ROG-ABC123 LEGION-XYZ456 PREDATOR-DEF789"},
+        "https://www.asus.com/specs": {"source_type": "official", "source_id": "S1", "source_text": "ROG-ABC123 LEGION-XYZ456 PREDATOR-DEF789", "configuration_scope": "exact"},
+        "https://www.notebookcheck.net/review": {"source_type": "independent_review", "source_id": "S2", "source_text": "ROG-ABC123 LEGION-XYZ456 PREDATOR-DEF789", "configuration_scope": "exact"},
+        "https://www.amazon.in/listing": {"source_type": "price", "source_id": "S3", "source_text": "ROG-ABC123 LEGION-XYZ456 PREDATOR-DEF789", "configuration_scope": "exact"},
     }
 
 
@@ -273,3 +273,55 @@ def test_quality_gate_normalizes_display_aliases_and_vendor_prefixes():
     )
     assert result["laptops"][0]["configuration_match"] is True
     assert "display" in result["laptops"][0]["matched_configuration_fields"]
+
+
+def test_exact_sku_scope_keeps_family_review_as_context_but_not_exact_evidence():
+    from app.research_evidence import apply_exact_sku_scope
+
+    sources = [
+        {
+            "url": "https://www.lenovo.com/specs", "source_type": "official",
+            "candidate_key": "Lenovo LOQ 15IRX9", "content":
+            "Lenovo LOQ 15IRX9 Part Number 83DV00FXUS Intel Core i7-13650HX "
+            "NVIDIA GeForce RTX 4060 8GB Graphics Memory 16GB RAM 512GB SSD",
+        },
+        {
+            "url": "https://www.techradar.com/review", "source_type": "independent_review",
+            "candidate_key": "Lenovo LOQ 15IRX9", "content":
+            "Lenovo LOQ 15 Gen 9 review Intel Core i7-13650HX NVIDIA RTX 4060 "
+            "8GB Graphics Memory 16GB RAM 512GB SSD",
+        },
+        {
+            "url": "https://www.amazon.in/listing", "source_type": "price",
+            "candidate_key": "Lenovo LOQ 15IRX9", "content":
+            "Lenovo LOQ 15 Gen 9 gaming laptop price INR 99999",
+        },
+    ]
+    observations = [
+        {"candidate_key": "Lenovo LOQ 15IRX9", "model_number": "83DV00FXUS",
+         "source_role": "official", "source_url": sources[0]["url"],
+         "field": "gpu", "value": "RTX 4060", "record_id": "O1"},
+        {"candidate_key": "Lenovo LOQ 15IRX9", "model_number": "LOQ 15 Gen 9",
+         "source_role": "independent_review", "source_url": sources[1]["url"],
+         "field": "gpu", "value": "RTX 4060", "record_id": "O2"},
+        {"candidate_key": "Lenovo LOQ 15IRX9", "model_number": "LOQ 15 Gen 9",
+         "source_role": "price", "source_url": sources[2]["url"],
+         "field": "price_inr", "value": 99999, "record_id": "O3"},
+    ]
+    scoped, diagnostics = apply_exact_sku_scope(observations, sources)
+    assert [item["configuration_scope"] for item in scoped] == ["exact", "family", "family"]
+    assert diagnostics["source_scope_counts"] == {"exact": 1, "family": 2, "unverified": 0}
+
+
+def test_quality_gate_does_not_use_family_level_review_or_price_as_exact_sku_evidence():
+    source_map = _source_map()
+    source_map["https://www.notebookcheck.net/review"]["configuration_scope"] = "family"
+    source_map["https://www.amazon.in/listing"]["configuration_scope"] = "family"
+    records = normalize_observations(_observations(), source_map)
+    result = evaluate_laptop_quality_gate(
+        records, minimum_laptops=1, now=datetime(2026, 12, 8, tzinfo=timezone.utc)
+    )
+    assert result["passed"] is False
+    assert "independent_review" not in result["laptops"][0]["source_roles"]
+    assert "exact-SKU independent review" in result["laptops"][0]["missing_requirements"]
+    assert "exact-SKU price evidence" in result["laptops"][0]["missing_requirements"]

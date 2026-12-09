@@ -5,10 +5,12 @@ on:
     branches:
       - main
       - feature/human-approval-step2
+      - feature/research-benchmark-v2
   pull_request:
     branches:
       - main
       - feature/human-approval-step2
+      - feature/research-benchmark-v2
 
 jobs:
   backend-tests:

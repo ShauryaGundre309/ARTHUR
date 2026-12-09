@@ -68,7 +68,7 @@ def test_extraction_calls_model_once_per_source_without_mixing_source_text():
 
 def test_extraction_rejects_model_identifier_not_present_in_its_own_page():
     source = _source("https://www.lenovo.com/specs")
-    source["content"] = "Laptop specifications for a different product."
+    source["content"] = "Laptop specifications for a different product. GPU: RTX 4050."
     records, diagnostics = extract_source_observations(
         [source],
         lambda _messages: {
@@ -244,7 +244,7 @@ def test_long_source_is_chunked_and_extracts_specs_from_a_late_page_segment():
         max_source_chars=1200,
     )
 
-    assert len(calls) > 1
+    assert len(calls) == 1
     assert all(len(item["source_page_text"]) <= 1200 for item in calls)
     assert diagnostics["sources_attempted"] == 1
     assert diagnostics["chunks_attempted"] == len(calls)
@@ -253,3 +253,42 @@ def test_long_source_is_chunked_and_extracts_specs_from_a_late_page_segment():
     assert records[0]["field"] == "cpu"
     assert records[0]["value"] == "Intel Core i7-13650HX"
     assert diagnostics["source_diagnostics"][0]["content_chars"] == len(source["content"])
+
+
+def test_extraction_finds_late_specs_after_120k_characters():
+    source = _source("https://www.lenovo.com/specs")
+    source["content"] = (
+        "Lenovo LOQ 15IRX9 83DV01BHIN\n"
+        + ("Chassis dimensions and keyboard details. " * 3400)
+        + "\nLate configuration: Intel Core i7-13650HX processor."
+    )
+    calls = []
+
+    def model_call(messages):
+        payload = json.loads(messages[1]["content"])
+        calls.append(payload)
+        return {"model_identifier": "83DV01BHIN",
+                "specs": {"cpu": "Intel Core i7-13650HX"}}
+
+    records, diagnostics = extract_source_observations(
+        [source], model_call, max_source_chars=1200
+    )
+    assert len(source["content"]) > 120000
+    assert records and records[0]["field"] == "cpu"
+    assert diagnostics["chunks_total"] > 100
+    assert diagnostics["chunks_attempted"] == len(calls)
+    assert diagnostics["chunks_skipped_irrelevant"] > 0
+    assert records[0]["span_start"] > 120000
+    assert records[0]["evidence_span"]
+
+
+def test_candidate_name_is_not_used_as_a_page_identifier_fallback():
+    source = _source("https://www.lenovo.com/specs")
+    source["content"] = "Lenovo LOQ 15IRX9 review. GPU: RTX 4060"
+    records, diagnostics = extract_source_observations(
+        [source],
+        lambda _messages: {"model_identifier": None, "laptop_name": None,
+                           "specs": {"gpu": "RTX 4060"}},
+    )
+    assert records == []
+    assert diagnostics["failure_reasons"]["no source-grounded model identifier"] == 1
