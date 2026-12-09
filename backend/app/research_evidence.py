@@ -132,79 +132,9 @@ def apply_exact_sku_scope(
     observations: list[dict[str, Any]],
     sources: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Mark evidence exact only when its page contains the SKU grounded by the official page.
-
-    The canonical SKU is learned from an official-source observation and must look
-    like a concrete part/model identifier. Family names such as "LOQ 15 Gen 9"
-    are not accepted as SKUs. Review and retailer pages that omit the canonical SKU
-    remain useful contextual evidence, but cannot prove this candidate's exact config.
-    """
-    source_by_url = {
-        item.get("url"): item for item in sources
-        if isinstance(item, dict) and isinstance(item.get("url"), str)
-    }
-    canonical_by_candidate: dict[str, set[str]] = {}
-    for item in observations:
-        if not isinstance(item, dict) or item.get("source_role") != "official":
-            continue
-        candidate_key = item.get("candidate_key")
-        model_number = item.get("model_number")
-        if (
-            isinstance(candidate_key, str) and candidate_key.strip()
-            and _looks_like_exact_sku_identifier(model_number)
-        ):
-            key = _compact_identifier(candidate_key)
-            canonical_by_candidate.setdefault(key, set()).add(model_number.strip())
-
-    scope_by_url: dict[str, dict[str, str | None]] = {}
-    for url, source in source_by_url.items():
-        candidate_key = source.get("candidate_key")
-        candidate_id = (
-            _compact_identifier(candidate_key)
-            if isinstance(candidate_key, str) and candidate_key.strip() else ""
-        )
-        identifiers = canonical_by_candidate.get(candidate_id, set())
-        content = source.get("content")
-        canonical = next(iter(identifiers)) if len(identifiers) == 1 else None
-        exact_match = bool(
-            canonical and isinstance(content, str)
-            and _source_identifier_present(canonical, content)
-        )
-        if exact_match:
-            scope, reason = "exact", "canonical_official_sku_present"
-        elif len(identifiers) > 1:
-            scope, reason = "unverified", "ambiguous_official_sku_identifiers"
-        elif not canonical:
-            scope, reason = "unverified", "no_canonical_official_sku"
-        else:
-            scope, reason = "family", "canonical_official_sku_absent_from_page"
-        scope_by_url[url] = {
-            "configuration_scope": scope,
-            "configuration_identifier": canonical,
-            "configuration_scope_reason": reason,
-        }
-
-    scoped = []
-    for item in observations:
-        copied = dict(item)
-        scope = scope_by_url.get(copied.get("source_url"), {})
-        copied.update(scope or {
-            "configuration_scope": "unverified",
-            "configuration_identifier": None,
-            "configuration_scope_reason": "source_not_in_trusted_extraction_set",
-        })
-        scoped.append(copied)
-
-    summary = {"exact": 0, "family": 0, "unverified": 0}
-    for metadata in scope_by_url.values():
-        summary[metadata["configuration_scope"]] += 1
-    return scoped, {
-        "canonical_sku_count": sum(len(values) for values in canonical_by_candidate.values()),
-        "source_scope_counts": summary,
-        "sources": [
-            {"url": url, **metadata} for url, metadata in scope_by_url.items()
-        ],
-    }
+    """Backward-compatible alias for deterministic evidence-block scope tagging."""
+    from app.product_identity import annotate_observation_scopes
+    return annotate_observation_scopes(observations, sources)
 
 
 def normalize_observations(

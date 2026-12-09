@@ -137,7 +137,10 @@ def score_research_benchmark_v2(
                 }
                 role_ok = bool(source) and item.get("source_role") == source.get("role")
                 field_supported = bool(source) and field in source.get("supports_fields", [])
-                identity_ok = bool(source) and source.get("configuration_scope") == "exact"
+                identity_ok = (
+                    item.get("configuration_scope") == "exact"
+                    and item.get("evidence_scope") in {"exact_sku", "same_config"}
+                )
                 attribution_ok = model_ok and role_ok and field_supported and identity_ok
                 item_attribution.append(attribution_ok)
                 if not attribution_ok:

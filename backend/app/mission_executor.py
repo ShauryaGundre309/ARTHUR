@@ -41,9 +41,9 @@ from app.missions import (
 from app.approvals import get_approval_request
 from app.emergency_stop import EmergencyStopActive, ensure_execution_allowed
 from app.tools import classify_research_source, execute_approved_tool, execute_tool, list_tools
-from app.research_evidence import (
-    normalize_observations, evaluate_laptop_quality_gate, apply_exact_sku_scope,
-)
+from app.research_evidence import normalize_observations, evaluate_laptop_quality_gate
+from app.product_identity import annotate_observation_scopes
+from app.evidence_resolution import resolve_evidence
 from app.research_extraction import extract_source_observations
 from app.cloud_ai import is_enabled as cloud_ai_enabled, request_json as cloud_ai_json
 
@@ -1714,10 +1714,12 @@ def _extract_structured_laptop_evidence(
             + (summary or "The pages contained no usable specifications.")
         )
 
-    records, scope_diagnostics = apply_exact_sku_scope(records, sources)
+    records, identity_diagnostics = annotate_observation_scopes(records, sources)
+    records, resolution_diagnostics = resolve_evidence(records)
     quality_gate = evaluate_laptop_quality_gate(records)
     quality_gate["extraction_diagnostics"] = diagnostics
-    quality_gate["configuration_scope_diagnostics"] = scope_diagnostics
+    quality_gate["configuration_scope_diagnostics"] = identity_diagnostics
+    quality_gate["evidence_resolution"] = resolution_diagnostics
     quality_gate["supporting_sources"] = _collect_laptop_supporting_sources(
         completed_context, candidate_sources
     )
@@ -1756,6 +1758,8 @@ def _synthesize_from_context(
                 "role": item.get("source_role"),
                 "configuration_scope": item.get("configuration_scope"),
                 "configuration_identifier": item.get("configuration_identifier"),
+                "evidence_scope": item.get("evidence_scope"),
+                "configuration_scope_reason": item.get("configuration_scope_reason"),
             }
             compact_records.append({
                 "record_id": item.get("record_id"),
@@ -1767,11 +1771,16 @@ def _synthesize_from_context(
                 "source_role": item.get("source_role"),
                 "configuration_scope": item.get("configuration_scope"),
                 "configuration_identifier": item.get("configuration_identifier"),
+                "evidence_scope": item.get("evidence_scope"),
+                "evidence_span": item.get("evidence_span"),
+                "span_start": item.get("span_start"),
+                "configuration_scope_reason": item.get("configuration_scope_reason"),
             })
         compact_gate = {
             "passed": quality_gate.get("passed"),
             "laptop_count": quality_gate.get("laptop_count"),
             "eligible_laptop_count": quality_gate.get("eligible_laptop_count"),
+            "evidence_resolution": quality_gate.get("evidence_resolution"),
             "laptops": [
                 {
                     "candidate_key": item.get("candidate_key"),

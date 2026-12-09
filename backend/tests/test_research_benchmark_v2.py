@@ -29,6 +29,8 @@ def _perfect_predictions():
                 "value": value,
                 "source_url": source["url"],
                 "source_role": source["role"],
+                "configuration_scope": "exact",
+                "evidence_scope": "exact_sku",
             })
     return result
 
@@ -79,6 +81,8 @@ def test_family_review_cannot_claim_exact_configuration_attribution():
     )
     target["source_url"] = family_review["url"]
     target["source_role"] = family_review["role"]
+    target["configuration_scope"] = "family"
+    target["evidence_scope"] = "family"
     result = score_research_benchmark_v2(BENCHMARK, predictions)
     assert result["attribution_counts"]["wrong"] == 1
     assert result["unsupported_claim_count"] == 1
@@ -126,6 +130,15 @@ def test_unknown_candidate_key_is_counted_as_unsupported_claim():
 def test_unregistered_source_url_is_not_attributed():
     predictions = _perfect_predictions()
     predictions[0]["source_url"] = "https://untrusted.example/specs"
+    result = score_research_benchmark_v2(BENCHMARK, predictions)
+    assert result["attribution_counts"]["wrong"] == 1
+    assert result["unsupported_claim_count"] == 1
+
+
+def test_missing_live_scope_cannot_borrow_exact_scope_from_static_fixture():
+    predictions = _perfect_predictions()
+    predictions[0].pop("evidence_scope")
+    predictions[0].pop("configuration_scope")
     result = score_research_benchmark_v2(BENCHMARK, predictions)
     assert result["attribution_counts"]["wrong"] == 1
     assert result["unsupported_claim_count"] == 1

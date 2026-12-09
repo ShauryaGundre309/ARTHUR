@@ -52,7 +52,7 @@ MAX_SEARCH_QUERY_LENGTH = 400
 MAX_SEARCH_RESULTS = 8
 MAX_RESULT_TEXT_LENGTH = 1800
 MAX_EXTRACT_URLS = 10
-MAX_EXTRACT_TEXT_LENGTH = 60000
+MAX_EXTRACT_TEXT_LENGTH = 300000
 MAX_EXTRACT_FALLBACK_CONTENT_LENGTH = 2500
 TAVILY_URL = "https://api.tavily.com/search"
 TAVILY_EXTRACT_URL = "https://api.tavily.com/extract"
@@ -330,8 +330,11 @@ def _tavily_raw_content_fallback(url: str, api_key: str) -> tuple[str | None, st
         return None, f"search_fallback_{type(exc).__name__}"
 
 
-def web_extract(urls: list[str]) -> dict[str, Any]:
-    """Extract bounded public pages, recovering failed or unusually short pages."""
+def web_extract(
+    urls: list[str], *, include_provider_response: bool = False
+) -> dict[str, Any]:
+    """Extract public pages; optional provider diagnostics are reserved for snapshots."""
+
     if not isinstance(urls, list) or not 1 <= len(urls) <= MAX_EXTRACT_URLS:
         raise ValueError(f"Provide between 1 and {MAX_EXTRACT_URLS} source URLs.")
 
@@ -428,6 +431,10 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
             "retrieval_method": "extract",
             "fallback_attempted": False,
             "fallback_status": "not_needed",
+            "provider_response": {
+                field: value for field, value in item.items()
+                if field not in {"raw_content", "content"}
+            },
         }
 
     failed_by_key: dict[str, dict[str, Any]] = {}
@@ -482,6 +489,11 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
                 "retrieval_method": "search_raw_content_fallback",
                 "fallback_attempted": True,
                 "fallback_status": "recovered",
+                "provider_response": {
+                    "provider": "tavily_search_fallback",
+                    "initial_extract": current.get("provider_response", {}) if current else {},
+                    "fallback_status": "recovered",
+                },
             }
             failed_by_key.pop(key, None)
         elif current is not None:
@@ -516,6 +528,17 @@ def web_extract(urls: list[str]) -> dict[str, Any]:
             "retrieval_method": item["retrieval_method"],
             "fallback_attempted": item["fallback_attempted"],
             "fallback_status": item["fallback_status"],
+            **({
+                "provider_response": {
+                    "provider": "tavily",
+                    "retrieval_method": item["retrieval_method"],
+                    "requested_url": requested_url,
+                    "result_metadata": item.get("provider_response", {}),
+                    "content_chars": len(full_content),
+                    "fallback_attempted": item["fallback_attempted"],
+                    "fallback_status": item["fallback_status"],
+                }
+            } if include_provider_response else {}),
         })
 
     failed_results = [

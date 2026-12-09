@@ -12,6 +12,7 @@ from collections import Counter
 from typing import Any, Callable
 
 from app.research_evidence import normalize_observations
+from app.product_identity import extract_product_identifiers
 
 SPEC_FIELDS = (
     "cpu", "gpu", "vram_gb", "ram_gb", "storage", "display", "battery_wh",
@@ -23,7 +24,6 @@ NULL_STRINGS = {
     "not mentioned", "not found", "cannot determine", "nil", "[]", "{}",
 }
 MAX_SOURCE_CHARS = 6500
-MAX_SOURCE_CHUNKS = 12
 
 
 def _compact(value: str) -> str:
@@ -88,34 +88,88 @@ def _display_value(value: Any) -> str | None:
 
 
 
-def _split_source_text(source_text: str, max_chars: int) -> list[str]:
-    """Split long pages into overlapping, paragraph-aware model input chunks."""
+def _split_source_segments(source_text: str, max_chars: int) -> list[tuple[str, int]]:
+    """Split the complete page into overlapping chunks with original offsets."""
     if max_chars <= 0:
         raise ValueError("max_source_chars must be a positive integer.")
     if len(source_text) <= max_chars:
-        return [source_text]
-
+        return [(source_text, 0)]
     overlap = min(600, max(80, max_chars // 10))
-    chunks: list[str] = []
+    chunks: list[tuple[str, int]] = []
     start = 0
-    while start < len(source_text) and len(chunks) < MAX_SOURCE_CHUNKS:
+    while start < len(source_text):
         hard_end = min(start + max_chars, len(source_text))
         end = hard_end
         if hard_end < len(source_text):
-            boundary_floor = start + int(max_chars * 0.7)
-            newline = source_text.rfind("\n", boundary_floor, hard_end)
-            space = source_text.rfind(" ", boundary_floor, hard_end)
-            boundary = max(newline, space)
+            floor = start + int(max_chars * 0.7)
+            boundary = max(source_text.rfind("\n", floor, hard_end),
+                           source_text.rfind(" ", floor, hard_end))
             if boundary > start:
                 end = boundary
-        if end <= start:
-            end = hard_end
-        chunks.append(source_text[start:end])
+        chunks.append((source_text[start:end], start))
         if end >= len(source_text):
             break
         start = max(start + 1, end - overlap)
     return chunks
 
+
+def _split_source_text(source_text: str, max_chars: int) -> list[str]:
+    return [chunk for chunk, _offset in _split_source_segments(source_text, max_chars)]
+
+
+_RESEARCH_SIGNAL = re.compile(
+    r"(?i)\b(?:cpu|processor|gpu|graphics|vram|video memory|ram|memory|ssd|storage|"
+    r"battery|watt.?hour|wh|refresh rate|hz|display|screen|rtx\s*\d{4}|gtx\s*\d{4}|"
+    r"rx\s*\d{3,4}|arc\s*[a-z]?\d{3,4}|i[3579]\s*-?\s*\d{4,5}|"
+    r"ryzen\s*[3579]\s*\d{4}|price|mrp|₹|\bINR\b|\bRs\.?\b|"
+    r"\d+(?:\.\d+)?\s*(?:gb|tb|wh|hz))\b"
+)
+
+
+def _select_relevant_segments(
+    segments: list[tuple[str, int]],
+) -> tuple[list[tuple[str, int]], int]:
+    selected = [segment for segment in segments if _RESEARCH_SIGNAL.search(segment[0])]
+    return selected, len(segments) - len(selected)
+
+
+def _find_evidence_span(field: str, value: Any, source_text: str) -> tuple[str, int] | None:
+    """Locate a literal supporting excerpt and its offset within the chunk."""
+    patterns: list[re.Pattern[str]] = []
+    if field == "cpu":
+        patterns = [re.compile(r"i[3579]\s*-?\s*\d{4,5}[a-z]{0,3}", re.I),
+                    re.compile(r"ryzen\s*[3579]\s*\d{4}[a-z]{0,3}", re.I),
+                    re.compile(r"ultra\s*[3579]\s*\d{3}[a-z]{0,2}", re.I)]
+    elif field == "gpu":
+        patterns = [re.compile(r"(?:rtx|gtx)\s*\d{4}(?:\s*ti)?", re.I),
+                    re.compile(r"rx\s*\d{3,4}[a-z]{0,2}", re.I),
+                    re.compile(r"arc\s*[a-z]?\s*\d{3,4}", re.I)]
+    elif field == "display":
+        patterns = [re.compile(r"\d{3,4}\s*[x×]\s*\d{3,4}", re.I),
+                    re.compile(r"\b(?:fhd|full\s*hd|wuxga|qhd|wqxga|uhd)\b", re.I),
+                    re.compile(r"\b\d{2,3}\s*hz\b", re.I)]
+    elif field == "storage":
+        patterns = [re.compile(r"\b\d+(?:\.\d+)?\s*(?:tb|gb)\b", re.I)]
+    elif field == "price_inr":
+        patterns = [re.compile(r"(?:₹|\bINR\b|\bRs\.?)\s*[\d,]+", re.I),
+                    re.compile(r"[\d,]+\s*(?:\bINR\b|\bRs\.?)", re.I)]
+    else:
+        number = re.search(r"\d+(?:\.\d+)?", str(value).replace(",", ""))
+        if number:
+            unit = "wh" if field == "battery_wh" else "gb"
+            patterns = [re.compile(rf"\b{re.escape(number.group(0))}\s*{unit}\b", re.I)]
+    matches = [m for pattern in patterns for m in pattern.finditer(source_text)]
+    if not matches:
+        return None
+    matches.sort(key=lambda m: m.start())
+    first = matches[0]
+    last = first
+    if field == "display":
+        last = next((m for m in matches[1:] if m.start() - first.end() <= 400), first)
+    start, end = first.start(), last.end()
+    excerpt_start = max(0, start - 100)
+    excerpt_end = min(len(source_text), max(end + 100, excerpt_start + 220))
+    return source_text[excerpt_start:excerpt_end], start
 def _source_supports_value(field: str, value: Any, source_text: str) -> bool:
     """Require the candidate value to be visibly supported by this exact page."""
     text = source_text.casefold()
@@ -311,14 +365,10 @@ def extract_source_observations(
         sources_attempted += 1
         price_only = role == "price"
         allowed_fields = ["price_inr"] if price_only else list(SPEC_FIELDS)
-        chunks = _split_source_text(content, max_source_chars)
-        verified_candidate_name = (
-            candidate_name.strip()
-            if isinstance(candidate_name, str)
-            and candidate_name.strip()
-            and _identifier_in_source(candidate_name, content)
-            else None
-        )
+        all_segments = _split_source_segments(content, max_source_chars)
+        chunks, skipped_irrelevant_chunks = _select_relevant_segments(all_segments)
+        page_identifiers = extract_product_identifiers(content)
+        page_identifier = page_identifiers[0] if len(page_identifiers) == 1 else None
         source_map = {
             url: {
                 "source_type": role,
@@ -330,8 +380,9 @@ def extract_source_observations(
                     else {}
                 ),
                 **(
-                    {"candidate_name": verified_candidate_name}
-                    if verified_candidate_name else {}
+                    {"candidate_name": candidate_name}
+                    if isinstance(candidate_name, str) and candidate_name.strip()
+                    else {}
                 ),
             }
         }
@@ -340,9 +391,9 @@ def extract_source_observations(
         source_accepted = 0
         source_model_calls = 0
         source_chunks_with_observations = 0
-        accepted_keys: set[tuple[str, str]] = set()
+        accepted_keys: set[tuple[str, str, int]] = set()
 
-        for chunk_index, chunk_text in enumerate(chunks, start=1):
+        for chunk_index, (chunk_text, segment_start) in enumerate(chunks, start=1):
             chunks_attempted += 1
             source_model_calls += 1
             system_prompt = (
@@ -373,8 +424,7 @@ def extract_source_observations(
                 "source_chunk_index": chunk_index,
                 "source_chunk_count": len(chunks),
                 "target_candidate_name_for_disambiguation_only": (
-                    verified_candidate_name
-                    or (candidate_name if isinstance(candidate_name, str) else None)
+                    candidate_name if isinstance(candidate_name, str) else None
                 ),
                 "source_page_text": chunk_text,
             }
@@ -390,28 +440,28 @@ def extract_source_observations(
                 failure_reasons["model response omitted the specs object"] += 1
                 continue
 
-            source_identifier = extracted.get("model_identifier")
-            if not isinstance(source_identifier, str) or not source_identifier.strip():
-                source_identifier = None
-            source_identifier = source_identifier.strip() if source_identifier else None
-            if source_identifier and not _identifier_in_source(source_identifier, chunk_text):
+            model_identifier = extracted.get("model_identifier")
+            if not isinstance(model_identifier, str) or not model_identifier.strip():
+                model_identifier = None
+            model_identifier = model_identifier.strip() if model_identifier else None
+            if model_identifier and not _identifier_in_source(model_identifier, chunk_text):
                 failure_reasons["model identifier was not present in its extraction chunk"] += 1
-                source_identifier = None
-            if source_identifier:
-                cached_source_identifier = source_identifier
-            elif cached_source_identifier:
-                source_identifier = cached_source_identifier
-            elif verified_candidate_name:
-                source_identifier = verified_candidate_name
+                model_identifier = None
+            if model_identifier:
+                cached_source_identifier = model_identifier
 
+            # Never substitute the target family label for the page's own identifier.
+            source_identifier = page_identifier or cached_source_identifier or model_identifier
             if not source_identifier or not _identifier_in_source(source_identifier, content):
                 failure_reasons["no source-grounded model identifier"] += 1
                 continue
-
-            laptop_name = verified_candidate_name or source_identifier
-            if not source_map[url].get("candidate_name"):
-                source_map[url]["candidate_name"] = laptop_name
-
+            extracted_name = extracted.get("laptop_name")
+            laptop_name = (
+                extracted_name.strip()
+                if isinstance(extracted_name, str) and extracted_name.strip()
+                and _identifier_in_source(extracted_name, content)
+                else source_identifier
+            )
             specs = extracted["specs"]
             chunk_accepted = 0
             for field in allowed_fields:
@@ -431,9 +481,17 @@ def extract_source_observations(
                     ] += 1
                     continue
 
+                evidence = _find_evidence_span(field, normalized_value, chunk_text)
+                if evidence is None:
+                    rejected_field_count += 1
+                    failure_reasons[f"{field} evidence span could not be located"] += 1
+                    continue
+                evidence_span, evidence_offset = evidence
+
                 dedupe_key = (
                     field,
                     json.dumps(normalized_value, sort_keys=True, ensure_ascii=False, default=str),
+                    segment_start + evidence_offset,
                 )
                 if dedupe_key in accepted_keys:
                     continue
@@ -452,6 +510,12 @@ def extract_source_observations(
                     rejected_field_count += 1
                     failure_reasons[str(exc)] += 1
                     continue
+                normalized[0].update({
+                    "evidence_span": evidence_span,
+                    "span_start": segment_start + evidence_offset,
+                    "source_id": str(source_id),
+                    "source_role": role,
+                })
                 records.extend(normalized)
                 accepted_keys.add(dedupe_key)
                 source_accepted += 1
@@ -472,6 +536,8 @@ def extract_source_observations(
             "candidate_key": candidate_key,
             "content_chars": len(content),
             "chunk_count": len(chunks),
+            "total_chunk_count": len(all_segments),
+            "chunks_skipped_irrelevant": skipped_irrelevant_chunks,
             "model_calls": source_model_calls,
             "chunks_with_observations": source_chunks_with_observations,
             "accepted_observations": source_accepted,
@@ -485,6 +551,10 @@ def extract_source_observations(
         "sources_attempted": sources_attempted,
         "sources_with_observations": sources_with_observations,
         "chunks_attempted": chunks_attempted,
+        "chunks_total": sum(item.get("total_chunk_count", 0) for item in source_diagnostics),
+        "chunks_skipped_irrelevant": sum(
+            item.get("chunks_skipped_irrelevant", 0) for item in source_diagnostics
+        ),
         "chunks_with_observations": chunks_with_observations,
         "model_calls": chunks_attempted,
         "raw_observation_count": raw_field_count,

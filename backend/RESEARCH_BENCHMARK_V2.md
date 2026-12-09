@@ -87,3 +87,38 @@ The v2 scorer is deterministic and does not call Tavily, Ollama, or cloud AI.
 The fixture is a small regression dataset, not proof of broad research quality.
 Expand it with additional devices and research domains before making general
 research-readiness claims.
+
+
+## Snapshot-first retrieval and full-page extraction
+
+Live benchmark runs save fetched page text and failed retrieval attempts under
+\`backend/fixtures/snapshots/\`, together with content hashes, retrieval/fallback
+diagnostics, and normalized provider-response metadata. This makes retrieval
+results reproducible and keeps retrieval failures visible.
+
+Run once online to capture snapshots, then replay without Tavily:
+
+\`\`\`powershell
+python run_research_benchmark_v2.py --offline
+\`\`\`
+
+Offline mode still uses local Ollama for extraction. Unit tests for snapshots,
+identity tagging, and resolution use deterministic fixtures and need neither
+Tavily nor Ollama.
+
+Pages are retained up to 300,000 characters. The extractor chunks the complete
+page without the former 12-chunk ceiling and filters prose-only chunks before
+model calls. Diagnostics report total, selected, and skipped chunks.
+
+## Evidence spans and configuration identity
+
+Every accepted observation carries a literal evidence excerpt, its offset in
+the complete page, source ID, and source role. Python derives identity scope
+from the block containing that excerpt: \`exact_sku\`, \`family\`,
+\`other_variant\`, or \`unknown\`. Candidate/family labels are never substituted
+for the source's model/SKU identifier.
+
+An independent review is promoted to \`same_config\` only when an explicit
+"as tested" block contains CPU and GPU observations that both match official
+exact-SKU evidence. Field resolution reports verified, corroborated, conflict,
+same-config-only, variant-only, and unknown outcomes separately.
